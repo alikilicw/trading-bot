@@ -51,7 +51,7 @@ Yeni bot: panelde bir botu **Kopyala**, sonra dosyadaki `sinyaller` fonksiyonunu
    ```
    docker compose up -d --build
    ```
-5. Tarayıcıdan: `http://SUNUCU_IP:8080`
+5. Tarayıcıdan: `http://SUNUCU_IP:8085` (Docker dışarıya 8085 portunu açar; konteynerin içinde panel 8080'de çalışır)
 
 Faydalı komutlar: `docker compose logs -f` (log), `docker compose down` (durdur).
 Güncelleme: `git pull` ve ardından `docker compose up -d --build`.
@@ -64,8 +64,8 @@ Sunucuda panelden yapılan değişiklikleri (ayar, yeni bot) bilgisayarına alma
 Panel, API anahtarlarınla emir gönderebilir. İnternete açarken:
 - `PANEL_SIFRE` uzun ve tahmin edilemez olsun. 10 hatalı denemeden sonra o IP 10 dakika engellenir.
 - **Düz HTTP'de şifre ağda şifrelenmeden gider.** Sunucuda şunlardan birini yap:
-  - Portu sadece kendi IP'ne aç: `sudo ufw allow from SENIN_IP to any port 8080` ve `sudo ufw deny 8080`
-  - Ya da portu hiç açma, SSH tüneliyle bağlan: `ssh -L 8080:localhost:8080 kullanici@SUNUCU_IP`, sonra `http://localhost:8080`.
+  - Portu sadece kendi IP'ne aç: `sudo ufw allow from SENIN_IP to any port 8085` ve `sudo ufw deny 8085`
+  - Ya da portu hiç açma, SSH tüneliyle bağlan: `ssh -L 8085:localhost:8085 kullanici@SUNUCU_IP`, sonra `http://localhost:8085`.
 - API anahtarlarında **çekim (withdraw) yetkisi açma**. Mümkünse anahtarı sunucunun IP'siyle sınırla.
 
 ## Notlar
