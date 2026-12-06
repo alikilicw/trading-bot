@@ -1,0 +1,1 @@
+"""Kontrol paneli (tarayici arayuzu)."""

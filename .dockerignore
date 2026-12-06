@@ -1,0 +1,11 @@
+venv/
+.venv/
+__pycache__/
+**/__pycache__/
+.env
+data/
+sonuclar/
+eski_kayitlar/
+botlar_yedek/
+*.csv
+.git/

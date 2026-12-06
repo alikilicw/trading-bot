@@ -1,0 +1,19 @@
+# Calistirma:   docker compose up -d --build
+# Loglar:       docker compose logs -f
+# Durdurma:     docker compose down
+services:
+  bot:
+    build: .
+    container_name: binance-bot
+    restart: unless-stopped
+    env_file: .env                  # BINANCE_FUTURES_KEY, BINANCE_FUTURES_SECRET, PANEL_SIFRE
+    environment:
+      PANEL_HOST: 0.0.0.0
+      PANEL_PORT: 8080
+      TZ: Europe/Istanbul
+    ports:
+      - "8080:8080"                 # tarayicidan http://localhost:8080 ya da http://SUNUCU_IP:8080
+    volumes:                        # bunlar bilgisayarin/sunucunun diskinde kalir, konteyner silinse de kaybolmaz
+      - ./data:/app/data
+      - ./sonuclar:/app/sonuclar
+      - ./botlar:/app/botlar
