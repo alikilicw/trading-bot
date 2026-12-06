@@ -8,7 +8,7 @@ import os
 import re
 import shutil
 import sys
-from dataclasses import dataclass, fields, replace
+from dataclasses import dataclass, replace
 from typing import Optional
 
 from .motor import BotAyarlari
@@ -48,7 +48,7 @@ ORTAK_ALANLAR = {
     "maks_pozisyon": _A("Risk", "Maks. açık pozisyon", "", 1, 50, 1),
     "ayni_yon_maks": _A("Risk", "Aynı yönde maks.", "Aynı anda en fazla kaç LONG (ya da SHORT)", 1, 50, 1),
     "gunluk_zarar_limiti": _A("Risk", "Günlük zarar limiti %", "Dolunca o gün (UTC) yeni pozisyon açılmaz", 0.5, 100, 0.5),
-    "baslangic_bakiye": _A("Risk", "Başlangıç bakiyesi (USDT)", "Backtest/paper; demo'da botun sanal alt bakiyesi", 50, 1e7, 50),
+    "baslangic_bakiye": _A("Risk", "Başlangıç bakiyesi (USDT)", "Botun demo hesaptaki sanal alt bakiyesi", 50, 1e7, 50),
     "bilesik": _A("Risk", "Bileşik büyüme", "Açık: risk güncel bakiyeye göre. Kapalı: başlangıç bakiyesine göre"),
     "sl_atr": _A("Çıkış", "Stop (ATR)", "Girişin kaç ATR aleyhine stop", 0.2, 10, 0.1),
     "min_sl_yuzde": _A("Çıkış", "Min. stop %", "Stop mesafesi en az", 0.05, 10, 0.05),
@@ -60,14 +60,9 @@ ORTAK_ALANLAR = {
     "zaman_stopu_mum": _A("Çıkış", "Zaman stopu (mum)", "Bu kadar mum sonra hâlâ açıksa kapat", 1, 5000, 1),
     "bekleme_mum": _A("Çıkış", "Bekleme (mum)", "Kapanıştan sonra aynı coinde bekle", 0, 500, 1),
     "funding_esik": _A("Giriş", "Funding eşiği %", "Boş = kapalı. Örnek 0.05: funding > %0.05 iken LONG açma", 0, 1, 0.01),
-    "backtest_baslangic": _A("Backtest", "Başlangıç tarihi", "YYYY-AA-GG"),
-    "backtest_bitis": _A("Backtest", "Bitiş tarihi", "YYYY-AA-GG"),
-    "egitim_orani": _A("Backtest", "Eğitim oranı", "Dönemin bu kadarı eğitim, kalanı test", 0.3, 0.95, 0.05),
-    "komisyon": _A("Maliyet", "Taker komisyon", "0.0005 = %0.05", 0, 0.01, 0.0001),
-    "maker_komisyon": _A("Maliyet", "Maker komisyon", "0.0002 = %0.02", 0, 0.01, 0.0001),
-    "kayma": _A("Maliyet", "Tahmini kayma", "Her alım/satımda, 0.0002 = %0.02", 0, 0.01, 0.0001),
+    "komisyon": _A("Maliyet", "Taker komisyon", "Pozisyon boyutunda maliyet payı. 0.0005 = %0.05", 0, 0.01, 0.0001),
+    "kayma": _A("Maliyet", "Tahmini kayma", "Pozisyon boyutunda maliyet payı. 0.0002 = %0.02", 0, 0.01, 0.0001),
 }
-_TIPLER = {f.name: f.type for f in fields(BotAyarlari)}
 
 
 def _tip_adi(alan: str) -> str:
@@ -83,7 +78,7 @@ def _tip_adi(alan: str) -> str:
 
 
 class BotPaketi:
-    """Backtest / canli / analiz modullerinin bekledigi arayuz: AYARLAR ve sinyaller()."""
+    """canli.py'nin bekledigi arayuz: AYARLAR ve sinyaller()."""
 
     def __init__(self, ad, modul, ayar: BotAyarlari, parametreler: dict, aktif: bool):
         self.ad, self.modul, self.AYARLAR, self.PARAMETRELER, self.AKTIF = ad, modul, ayar, parametreler, aktif
@@ -91,13 +86,6 @@ class BotPaketi:
 
     def sinyaller(self, df, ust, ayar):
         return self.modul.sinyaller(df, ust, ayar)
-
-    def kopya(self, degisiklik: dict) -> "BotPaketi":
-        """Bazi degerleri degistirilmis kopya (tarama icin). Ortak ve ozel parametreler karisik verilebilir."""
-        ortak = {k: v for k, v in degisiklik.items() if k in _TIPLER and k != "p"}
-        ozel = {k: v for k, v in degisiklik.items() if k not in ortak}
-        ay = replace(self.AYARLAR, **ortak, p={**self.AYARLAR.p, **ozel})
-        return BotPaketi(self.ad, self.modul, ay, self.PARAMETRELER, self.AKTIF)
 
 
 # ---------------- ayar dosyalari ----------------
@@ -145,8 +133,6 @@ def _cevir(deger, tip, mn=None, mx=None, secenekler=None, alan=""):
         s = str(deger).strip()
         if secenekler and s not in secenekler:
             raise ValueError(f"{alan}: su degerlerden biri olmali: {', '.join(map(str, secenekler))}")
-        if alan.startswith("backtest_") and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
-            raise ValueError(f"{alan}: tarih YYYY-AA-GG olmali")
         return s
     try:
         v = int(float(deger)) if tip == "int" else float(deger)
@@ -183,8 +169,6 @@ def dogrula(paket: BotPaketi, ortak: dict, ozel: dict):
     birlesik = {**{k: getattr(paket.AYARLAR, k) for k in ORTAK_ALANLAR}, **t_ortak}
     if birlesik["min_sl_yuzde"] > birlesik["maks_sl_yuzde"]:
         hatalar.append("min. stop %, maks. stop %'den buyuk olamaz")
-    if birlesik["backtest_baslangic"] >= birlesik["backtest_bitis"]:
-        hatalar.append("backtest baslangici bitisten once olmali")
     return t_ortak, t_ozel, hatalar
 
 

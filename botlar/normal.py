@@ -22,7 +22,6 @@ AYARLAR = BotAyarlari(
     gunluk_zarar_limiti=4.0,
     zaman_stopu_mum=32,           # 16 saat
     bekleme_mum=2,
-    backtest_baslangic="2025-12-01", backtest_bitis="2026-11-30",
 )
 
 PARAMETRELER = {

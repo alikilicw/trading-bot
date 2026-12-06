@@ -24,7 +24,6 @@ AYARLAR = BotAyarlari(
     zaman_stopu_mum=24,           # 6 saat
     bekleme_mum=2,
     funding_esik=None,
-    backtest_baslangic="2026-06-01", backtest_bitis="2026-11-30",
 )
 
 PARAMETRELER = {

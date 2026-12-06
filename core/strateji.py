@@ -89,15 +89,6 @@ def btc_rejim(btc4h: pd.DataFrame) -> pd.DataFrame:
     return out.iloc[60:].reset_index(drop=True)   # ilk mumlarda gostergeler oturmamis
 
 
-def rejim_hizala(kapanislar: np.ndarray, rejim_df: pd.DataFrame) -> np.ndarray:
-    """Her an icin o anda bilinen (kapanmis) en son BTC rejimi."""
-    if rejim_df is None or rejim_df.empty:
-        return np.full(len(kapanislar), "BILINMIYOR", dtype=object)
-    sol = pd.DataFrame({"k": np.asarray(kapanislar, dtype="int64")})
-    m = pd.merge_asof(sol, rejim_df, on="k", direction="backward")
-    return m["rejim"].fillna("BILINMIYOR").to_numpy(dtype=object)
-
-
 def oynaklik_etiketi(df: pd.DataFrame, atr_seri: pd.Series, pencere: int = 500) -> np.ndarray:
     """YUKSEK: coinin ATR'si (fiyata oranla) son `pencere` mumun ortalamasinin ustunde, DUSUK: altinda."""
     oran = atr_seri / df["c"]

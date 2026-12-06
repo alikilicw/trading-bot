@@ -1,5 +1,4 @@
-"""Istatistikler, piyasa durumuna gore kirilimlar, konsol ozeti, CSV kayitlari ve HTML rapor.
-Backtest, paper ve demo ayni islem formatini kullandigi icin hepsi bu modulle raporlanir."""
+"""Demo kayitlarindan (sonuclar/demo_.../<bot>/islemler.csv, bakiye.csv) istatistik ve HTML rapor."""
 import html as _html
 import json
 import math
@@ -27,7 +26,7 @@ def _kayip_serisi(net: pd.Series) -> int:
     return en
 
 
-def ozet(isl: pd.DataFrame, egri: pd.DataFrame, bas_bakiye: float, bas_t: int, son_t: int, kilitli=None) -> dict:
+def ozet(isl: pd.DataFrame, egri: pd.DataFrame, bas_bakiye: float, bas_t: int, son_t: int) -> dict:
     gun = max((son_t - bas_t) / 86_400_000, 1e-9)
     dd = dd_usdt = 0.0
     if egri is not None and len(egri):
@@ -59,8 +58,6 @@ def ozet(isl: pd.DataFrame, egri: pd.DataFrame, bas_bakiye: float, bas_t: int, s
         "Ort. sure (saat)": isl["sure_saat"].astype(float).mean(),
         "LONG / SHORT": f"{(isl['yon'] == 'LONG').sum()} / {(isl['yon'] == 'SHORT').sum()}",
     })
-    if kilitli is not None:
-        o["Limit dolan gun"] = kilitli
     return o
 
 
@@ -76,30 +73,6 @@ def kirilim(isl: pd.DataFrame, kolonlar) -> pd.DataFrame:
     return pd.DataFrame(satir, columns=kol + ["Islem", "Kazanma %", "Profit F.", "Net", "Ort. R"])
 
 
-def rejim_payi(rejim_df: pd.DataFrame, bas: int, son: int) -> dict:
-    if rejim_df is None or rejim_df.empty:
-        return {}
-    r = rejim_df[(rejim_df["k"] >= bas) & (rejim_df["k"] <= son)]["rejim"]
-    return (r.value_counts(normalize=True) * 100).to_dict() if len(r) else {}
-
-
-def parcalar(sonuc: dict) -> list:
-    """'ikisi' donemi icin egitim ve testi ayri ayri raporlar. Doner: [(etiket, islemler, egri, bas_bakiye, bas, son)]."""
-    isl, egri, ayar = sonuc["islemler"], sonuc["egri"], sonuc["ayar"]
-    if sonuc["donem"] != "ikisi":
-        return [(sonuc["donem"], isl, egri, ayar.baslangic_bakiye, sonuc["kos_bas"], sonuc["kos_son"])]
-    bol = sonuc["bol"]
-    e1, e2 = egri[egri["t"] <= bol], egri[egri["t"] >= bol]
-    bas2 = float(e1["v"].iloc[-1]) if len(e1) else ayar.baslangic_bakiye
-    if not getattr(ayar, "bilesik", False):
-        # bilesik degilse test donemi de baslangic bakiyesiyle basliyormus gibi olculur (karsilastirilabilir)
-        e2 = e2.assign(v=e2["v"] - bas2 + ayar.baslangic_bakiye)
-        bas2 = ayar.baslangic_bakiye
-    sec = (lambda d: isl[isl["donem"] == d]) if len(isl) else (lambda d: isl)
-    return [("egitim", sec("egitim"), e1, ayar.baslangic_bakiye, sonuc["kos_bas"], bol),
-            ("test", sec("test"), e2, bas2, bol, sonuc["kos_son"])]
-
-
 # ======================= bicimlendirme =======================
 def _f(v, ondalik=2):
     if isinstance(v, str):
@@ -111,50 +84,6 @@ def _f(v, ondalik=2):
     if isinstance(v, (int, np.integer)):
         return str(int(v))
     return f"{v:,.{ondalik}f}"
-
-
-def _tablo_metin(df: pd.DataFrame) -> str:
-    if df is None or df.empty:
-        return "  (islem yok)"
-    satirlar = [[str(c) for c in df.columns]] + [[_f(x) for x in r] for r in df.itertuples(index=False)]
-    gen = [max(len(s[i]) for s in satirlar) for i in range(len(df.columns))]
-    return "\n".join("  " + "  ".join(s[i].rjust(gen[i]) if i else s[i].ljust(gen[i]) for i in range(len(s)))
-                     for s in satirlar)
-
-
-def metin(sonuc: dict) -> str:
-    ayar = sonuc["ayar"]
-    out = [f"\n############ {ayar.ad.upper()} ({ayar.zaman_dilimi}) ############"]
-    for etiket, isl, egri, bas_bak, b, s in parcalar(sonuc):
-        o = ozet(isl, egri, bas_bak, b, s, sonuc.get("kilitli_gun") if sonuc["donem"] != "ikisi" else None)
-        out.append(f"\n--- {etiket.upper()}: {ms_tarih(b, False)} -> {ms_tarih(s, False)} ---")
-        out += [f"  {k:<22} {_f(v)}" for k, v in o.items()]
-        if len(isl):
-            pay = rejim_payi(sonuc.get("rejim_df"), b, s)
-            kr = kirilim(isl, "rejim")
-            if len(kr) and pay:
-                kr["Piyasa %"] = kr["rejim"].map(pay).fillna(0.0)
-            out += ["\n  Piyasa durumuna gore:", _tablo_metin(kr)]
-            out += ["\n  Piyasa durumu x yon:", _tablo_metin(kirilim(isl, ["rejim", "yon"]))]
-            out += ["\n  Oynakliga gore:", _tablo_metin(kirilim(isl, "oynaklik"))]
-            out += ["\n  Cikis nedenine gore:", _tablo_metin(kirilim(isl, "neden"))]
-    return "\n".join(out)
-
-
-def karsilastirma(sonuclar: list) -> pd.DataFrame:
-    satir = []
-    for so in sonuclar:
-        for etiket, isl, egri, bas_bak, b, s in parcalar(so):
-            o = ozet(isl, egri, bas_bak, b, s)
-            satir.append([so["ayar"].ad, etiket, o.get("Islem sayisi", 0), o.get("Getiri %", 0.0),
-                          o.get("Maks. dusus %", 0.0), o.get("Profit factor", 0.0), o.get("Kazanma %", 0.0),
-                          o.get("Beklenen R", 0.0), o.get("Komisyon", 0.0)])
-    return pd.DataFrame(satir, columns=["Bot", "Donem", "Islem", "Getiri %", "Maks. dusus %", "Profit F.",
-                                        "Kazanma %", "Ort. R", "Komisyon"])
-
-
-def karsilastirma_metin(sonuclar: list) -> str:
-    return "\n============ KARSILASTIRMA ============\n" + _tablo_metin(karsilastirma(sonuclar))
 
 
 # ======================= kayit =======================
@@ -174,42 +103,11 @@ def ayar_html(sonuc: dict) -> str:
             f"<pre>{_html.escape(ayar_metni(sonuc))}</pre></details>")
 
 
-def kaydet(sonuc: dict, klasor: str, metin_ozet: str):
-    os.makedirs(klasor, exist_ok=True)
-    with open(os.path.join(klasor, "ayarlar.json"), "w", encoding="utf-8") as f:
-        f.write(ayar_metni(sonuc))
-    metin_ozet += "\n\n--- Kullanilan ayarlar (JSON) ---\n" + ayar_metni(sonuc)
-    if len(sonuc["islemler"]):
-        sonuc["islemler"].to_csv(os.path.join(klasor, "islemler.csv"), sep=AYIRAC, index=False, encoding="utf-8-sig")
-    eg = sonuc["egri"].copy()
-    eg.insert(0, "zaman", eg["t"].map(ms_tarih))
-    eg.rename(columns={"v": "ozvarlik"}).to_csv(os.path.join(klasor, "bakiye.csv"), sep=AYIRAC, index=False,
-                                                 encoding="utf-8-sig")
-    with open(os.path.join(klasor, "ozet.txt"), "w", encoding="utf-8") as f:
-        f.write(metin_ozet)
-
-
 # ======================= HTML =======================
-RENK = {"YUKSELIS": "rgba(34,160,90,0.13)", "DUSUS": "rgba(215,60,60,0.13)", "YATAY": "rgba(140,140,140,0.10)"}
 CIZGI = ["#2f7ef7", "#e8590c", "#2b9348", "#9c36b5", "#c92a2a"]
 
 
-def _bantlar(rejim_df, b, s):
-    if rejim_df is None or rejim_df.empty:
-        return []
-    r = rejim_df[(rejim_df["k"] >= b) & (rejim_df["k"] <= s)]
-    out, bas, onceki = [], None, None
-    for k, e in zip(r["k"].to_numpy(), r["rejim"].to_numpy()):
-        if e != onceki:
-            if onceki is not None:
-                out.append((bas, int(k), onceki))
-            bas, onceki = int(k), e
-    if onceki is not None:
-        out.append((bas, s, onceki))
-    return out
-
-
-def _svg(seriler, bantlar=(), w=960, h=260, yuzde=False, alan=False, bolme=None):
+def _svg(seriler, w=960, h=260, yuzde=False, alan=False):
     """seriler: [(ad, t_dizisi, v_dizisi, renk)] -> SVG cizgi grafigi (harici kutuphane yok)."""
     seriler = [x for x in seriler if len(x[1])]
     if not seriler:
@@ -229,11 +127,6 @@ def _svg(seriler, bantlar=(), w=960, h=260, yuzde=False, alan=False, bolme=None)
     X = lambda t: pl + (t - t0) / (t1 - t0) * (w - pl - pr)
     Y = lambda v: pt + (v1 - v) / (v1 - v0) * (h - pt - pb)
     p = [f'<svg viewBox="0 0 {w} {h}" class="grafik" xmlns="http://www.w3.org/2000/svg">']
-    for a, b, e in bantlar:
-        a, b = max(a, t0), min(b, t1)
-        if b > a:
-            p.append(f'<rect x="{X(a):.1f}" y="{pt}" width="{X(b) - X(a):.1f}" height="{h - pt - pb}" '
-                     f'fill="{RENK.get(e, "transparent")}"/>')
     for i in range(5):
         v = v0 + (v1 - v0) * i / 4
         y = Y(v)
@@ -243,9 +136,6 @@ def _svg(seriler, bantlar=(), w=960, h=260, yuzde=False, alan=False, bolme=None)
     for i in range(5):
         t = t0 + (t1 - t0) * i / 4
         p.append(f'<text x="{X(t):.1f}" y="{h - 8}" text-anchor="middle" class="eksen">{ms_tarih(t, False)}</text>')
-    if bolme and t0 < bolme < t1:
-        p.append(f'<line x1="{X(bolme):.1f}" x2="{X(bolme):.1f}" y1="{pt}" y2="{h - pb}" class="bolme"/>'
-                 f'<text x="{X(bolme) + 4:.1f}" y="{pt + 12}" class="eksen">test</text>')
     for ad, ts, vs_, renk in seriler:
         n = len(ts)
         adim = max(1, n // 1500)
@@ -275,50 +165,35 @@ def _tablo_html(df: pd.DataFrame, renkli=("Net", "Getiri %", "Ort. R")) -> str:
 
 
 def _ozet_html(sonuc) -> str:
-    sutun = []
-    for etiket, isl, egri, bas_bak, b, s in parcalar(sonuc):
-        o = ozet(isl, egri, bas_bak, b, s, sonuc.get("kilitli_gun") if sonuc["donem"] != "ikisi" else None)
-        sutun.append((f"{etiket.upper()}<br><small>{ms_tarih(b, False)} &rarr; {ms_tarih(s, False)}</small>", o))
-    anahtar = list(dict.fromkeys(k for _, o in sutun for k in o))
-    h = ["<table class='ozet'><thead><tr><th></th>"] + [f"<th>{b}</th>" for b, _ in sutun] + ["</tr></thead><tbody>"]
-    for k in anahtar:
-        h.append(f"<tr><td>{k}</td>")
-        for _, o in sutun:
-            v = o.get(k, "-")
-            sinif = ""
-            if k in ("Net K/Z (USDT)", "Getiri %", "Beklenen R") and isinstance(v, (int, float)):
-                sinif = " class='poz'" if v > 0 else (" class='neg'" if v < 0 else "")
-            h.append(f"<td{sinif}>{_f(v)}</td>")
-        h.append("</tr>")
+    b, s = sonuc["kos_bas"], sonuc["kos_son"]
+    o = ozet(sonuc["islemler"], sonuc["egri"], sonuc["ayar"].baslangic_bakiye, b, s)
+    h = [f"<table class='ozet'><thead><tr><th></th><th>{ms_tarih(b)} &rarr; {ms_tarih(s)}</th></tr></thead><tbody>"]
+    for k, v in o.items():
+        sinif = ""
+        if k in ("Net K/Z (USDT)", "Getiri %", "Beklenen R") and isinstance(v, (int, float)):
+            sinif = " class='poz'" if v > 0 else (" class='neg'" if v < 0 else "")
+        h.append(f"<tr><td>{k}</td><td{sinif}>{_f(v)}</td></tr>")
     return "".join(h) + "</tbody></table>"
 
 
 def _bot_html(sonuc, renk) -> str:
     ayar, isl, egri = sonuc["ayar"], sonuc["islemler"], sonuc["egri"]
     b, s = sonuc["kos_bas"], sonuc["kos_son"]
-    bant = _bantlar(sonuc.get("rejim_df"), b, s)
-    bolme = sonuc["bol"] if sonuc["donem"] == "ikisi" else None
-    h = [f"<section><h2>{_html.escape(ayar.ad)} <small>{ayar.zaman_dilimi} &middot; {sonuc['donem']}</small></h2>",
+    h = [f"<section><h2>{_html.escape(ayar.ad)} <small>{ayar.zaman_dilimi}</small></h2>",
          _ozet_html(sonuc), "<h3>Bakiye</h3>",
-         _svg([(ayar.ad, egri["t"].to_numpy(), egri["v"].to_numpy(), renk)], bant, bolme=bolme)]
+         _svg([(ayar.ad, egri["t"].to_numpy(), egri["v"].to_numpy(), renk)])]
     if len(egri):
         v = egri["v"].to_numpy(dtype=float)
         dd = -(np.maximum.accumulate(v) - v) / np.maximum.accumulate(v) * 100
         h += ["<h3>Dusus (zirveden uzaklik)</h3>",
-              _svg([("dusus", egri["t"].to_numpy(), dd, "#d6336c")], bant, h=150, yuzde=True, alan=True, bolme=bolme)]
+              _svg([("dusus", egri["t"].to_numpy(), dd, "#d6336c")], h=150, yuzde=True, alan=True)]
     if len(isl):
-        pay = rejim_payi(sonuc.get("rejim_df"), b, s)
-        kr = kirilim(isl, "rejim")
-        if len(kr) and pay:
-            kr["Piyasa %"] = kr["rejim"].map(pay).fillna(0.0)
         h += ["<div class='izgara2'>",
-              "<div><h3>Piyasa durumuna gore</h3>", _tablo_html(kr), "</div>",
+              "<div><h3>Piyasa durumuna gore (BTC 4s)</h3>", _tablo_html(kirilim(isl, "rejim")), "</div>",
               "<div><h3>Piyasa durumu x yon</h3>", _tablo_html(kirilim(isl, ["rejim", "yon"])), "</div>",
               "<div><h3>Oynakliga gore</h3>", _tablo_html(kirilim(isl, "oynaklik")), "</div>",
               "<div><h3>Cikis nedenine gore</h3>", _tablo_html(kirilim(isl, "neden")), "</div>",
               "</div>"]
-        if sonuc["donem"] == "ikisi":
-            h += ["<h3>Donem x piyasa durumu</h3>", _tablo_html(kirilim(isl, ["donem", "rejim"]))]
         ay = isl.assign(ay=isl["giris_zamani"].str[:7])
         coin = kirilim(isl, "sembol").sort_values("Net", ascending=False)
         h += ["<div class='izgara2'>",
@@ -340,9 +215,7 @@ th,td{padding:5px 8px;border-bottom:1px solid var(--cizgi);text-align:right}th:f
 th{color:var(--mut);font-weight:600}.poz{color:#2b9348}.neg{color:#e03131}
 .ozet{max-width:620px}.grafik{width:100%;height:auto;background:var(--kart);border-radius:8px}
 .izgara{stroke:var(--cizgi);stroke-width:1}.eksen{fill:var(--mut);font-size:11px}
-.bolme{stroke:var(--mut);stroke-dasharray:4 4}.izgara2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
-.lejant span{display:inline-block;margin-right:14px;font-size:12px;color:var(--mut)}
-.lejant i{display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:4px;vertical-align:-2px}
+.izgara2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
 .bos{color:var(--mut)}
 .ayarlar{margin-top:24px}.ayarlar summary{cursor:pointer;color:var(--mut)}
 .ayarlar pre{background:var(--kart);border:1px solid var(--cizgi);border-radius:8px;padding:12px;font-size:12px;overflow:auto;max-height:420px}
@@ -351,33 +224,21 @@ th{color:var(--mut);font-weight:600}.poz{color:#2b9348}.neg{color:#e03131}
 
 
 def html_rapor(sonuclar: list, yol: str, baslik: str):
-    lejant = ("<div class='lejant'><span><i style='background:rgba(34,160,90,.35)'></i>Yukselis</span>"
-              "<span><i style='background:rgba(215,60,60,.35)'></i>Dusus</span>"
-              "<span><i style='background:rgba(140,140,140,.3)'></i>Yatay</span>"
-              "<span>(arka plan: BTC 4s piyasa durumu)</span></div>")
     h = ["<!DOCTYPE html><html lang='tr'><head><meta charset='utf-8'>",
          "<meta name='viewport' content='width=device-width,initial-scale=1'>",
          f"<title>{_html.escape(baslik)}</title><style>{CSS}</style></head><body>",
-         f"<h1>{_html.escape(baslik)}</h1>", lejant]
-    if len(sonuclar) > 1:
-        h += ["<h2>Karsilastirma</h2>", _tablo_html(karsilastirma(sonuclar))]
-        normal = [(so["ayar"].ad, so["egri"]["t"].to_numpy(),
-                   so["egri"]["v"].to_numpy() / so["ayar"].baslangic_bakiye * 100 - 100, CIZGI[i % len(CIZGI)])
-                  for i, so in enumerate(sonuclar)]
-        h += ["<h3>Getiri % (hepsi ayni grafikte)</h3>", _svg(normal, yuzde=True),
-              "<div class='lejant'>" + "".join(f"<span><i style='background:{r}'></i>{a}</span>" for a, _, _, r in normal)
-              + "</div>"]
+         f"<h1>{_html.escape(baslik)}</h1>"]
     for i, so in enumerate(sonuclar):
         h.append(_bot_html(so, CIZGI[i % len(CIZGI)]))
-    h.append("<p class='bos' style='margin-top:40px'>Gecmis sonuclar gelecegi garanti etmez. "
-             "Komisyon, tahmini kayma ve funding dahildir.</p></body></html>")
+    h.append("<p class='bos' style='margin-top:40px'>K/Z ve komisyon demo borsadaki gercek islemlerden alinir. "
+             "Funding dahil degildir.</p></body></html>")
     with open(yol, "w", encoding="utf-8") as f:
         f.write("".join(h))
 
 
-# ======================= paper / demo kayitlarindan rapor =======================
+# ======================= demo kayitlarindan rapor =======================
 def klasorden_sonuclar(klasor: str, ayarlar: dict) -> list:
-    """sonuclar/<paper|demo>_.../<bot>/ altindaki islemler.csv ve bakiye.csv dosyalarindan rapor verisi."""
+    """sonuclar/demo_.../<bot>/ altindaki islemler.csv ve bakiye.csv dosyalarindan rapor verisi."""
     sonuclar = []
     for ad in sorted(os.listdir(klasor)):
         alt = os.path.join(klasor, ad)
@@ -401,7 +262,6 @@ def klasorden_sonuclar(klasor: str, ayarlar: dict) -> list:
             from .parametre import ORTAK_ALANLAR
             m = meta["ayarlar"]
             aj = {"bot": ad, "ortak": {k: m.get(k) for k in ORTAK_ALANLAR if k in m}, "ozel": m.get("p") or {}}
-        sonuclar.append({"ayar": ayar, "donem": meta.get("mod", "canli"), "islemler": isl, "egri": egri,
-                         "kos_bas": b, "kos_son": max(s, b + 1), "bol": b, "kilitli_gun": None, "rejim_df": None,
+        sonuclar.append({"ayar": ayar, "islemler": isl, "egri": egri, "kos_bas": b, "kos_son": max(s, b + 1),
                          "ayar_json": aj})
     return sonuclar

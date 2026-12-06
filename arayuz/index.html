@@ -81,7 +81,7 @@ details.json summary{cursor:pointer;color:var(--ana);margin-bottom:10px}
   <nav id="sekmeler">
     <button data-s="botlar" class="aktif">Botlar</button><button data-s="calistir">Çalıştır</button>
     <button data-s="isler">İşler</button><button data-s="sonuclar">Sonuçlar</button>
-    <button data-s="tarama">Parametre tarama</button><button data-s="demo">Demo hesap</button>
+    <button data-s="demo">Demo hesap</button>
   </nav>
   <button class="btn" id="cikisBtn">Çıkış</button>
 </header>
@@ -92,20 +92,10 @@ details.json summary{cursor:pointer;color:var(--ana);margin-bottom:10px}
   </section>
 
   <section id="s-calistir" class="gizli"><div class="kart">
-    <h2>Yeni çalıştırma</h2>
-    <h3>Mod</h3><div class="secenekler" id="modlar"></div>
-    <div id="demoUyari" class="uyari gizli">Demo modu demo.binance.com hesabında <b>gerçek emir</b> gönderir (sanal para).
-      Aynı anda tek demo botu çalışabilir. Aynı coinlerde başka bir bot çalışıyorsa karışırlar.</div>
+    <h2>Demo başlat</h2>
+    <div class="uyari">Bot demo.binance.com hesabında <b>gerçek emir</b> gönderir (sanal para).
+      Aynı anda tek demo botu çalışabilir. Aynı coinlerde elle işlem yapılırsa karışır.</div>
     <h3>Bot</h3><div class="secenekler" id="calBotlar"></div>
-    <div id="donemAlani"><h3>Dönem</h3>
-      <div class="form">
-        <div class="alan"><label>Dönem</label><select id="calDonem"><option value="egitim">Eğitim (varsayılan)</option>
-          <option value="test">Test (son kontrol için)</option><option value="ikisi">İkisi</option></select>
-          <div class="ip">Ayar denemelerini eğitimde yap; testi sadece son doğrulama için kullan.</div></div>
-        <div class="alan"><label>Başlangıç (boş = botun varsayılanı)</label><input type="date" id="calBas"></div>
-        <div class="alan"><label>Bitiş (boş = botun varsayılanı)</label><input type="date" id="calSon"></div>
-        <div class="alan" id="tekrarAlani"><label>Rastgele deneme sayısı</label><input type="number" id="calTekrar" value="10" min="1" max="100"></div>
-      </div></div>
     <div style="margin-top:18px"><button class="btn ana" id="calBaslat">Başlat</button></div>
   </div></section>
 
@@ -116,26 +106,6 @@ details.json summary{cursor:pointer;color:var(--ana);margin-bottom:10px}
   <section id="s-sonuclar" class="gizli">
     <div class="izgara"><div class="liste" id="sonucListe"></div><div id="sonucGoster" class="kart"><div class="bos">Bir sonuç seç</div></div></div>
   </section>
-
-  <section id="s-tarama" class="gizli"><div class="kart">
-    <h2>Parametre tarama</h2>
-    <p class="mut">Bir ya da iki parametreyi bir aralıkta dener, sonucu ısı haritası olarak gösterir. Rapor, çoklu deneme
-      düzeltmesi ve plato (komşularla birlikte iyi bölge) kontrolü içerir. Tek bir iyi hücreye güvenme; seçilen ayarı
-      test döneminde bir kez doğrula.</p>
-    <div class="form">
-      <div class="alan"><label>Bot</label><select id="trBot"></select></div>
-      <div class="alan"><label>Ölçüt</label><select id="trOlcut">
-        <option value="sinyal">Sinyal analizi (hızlı, sadece bota özel parametreler)</option>
-        <option value="backtest">Backtest - ort. R (yavaş, bütün sayısal ayarlar)</option></select></div>
-      <div class="alan" id="trUfukAlan"><label>Ufuk (mum)</label><input type="number" id="trUfuk" value="12" min="1" max="500">
-        <div class="ip">Sinyalden kaç mum sonraki fiyat hareketi ölçülsün</div></div>
-      <div class="alan"><label>Dönem</label><select id="trDonem"><option value="egitim">Eğitim</option><option value="test">Test</option></select></div>
-    </div>
-    <h3>Parametre 1</h3><div class="form" id="trX"></div>
-    <h3>Parametre 2 (isteğe bağlı)</h3><div class="form" id="trY"></div>
-    <p class="mut" id="trSayi"></p>
-    <button class="btn ana" id="trBaslat">Taramayı başlat</button>
-  </div></section>
 
   <section id="s-demo" class="gizli">
     <div class="satirlar" style="margin-bottom:12px"><h2 style="margin:0">Demo hesap</h2><button class="btn" id="demoYenile">Yenile</button><span class="mut kucuk" id="demoZaman"></span></div>
@@ -149,9 +119,8 @@ details.json summary{cursor:pointer;color:var(--ana);margin-bottom:10px}
 <script>
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const S = {botlar: [], tf: [], isler: [], secBot: null, secIs: null, ofset: 0, mod: "backtest", sekme: "botlar"};
-const MODLAR = {backtest: ["Backtest", "Geçmiş veriyle hızlı test"], analiz: ["Analiz", "Sinyal kalitesi + rastgele giriş kıyası"],
-  paper: ["Paper", "Canlı fiyat, sanal işlem. Birden fazla bot"], demo: ["Demo", "Demo borsada gerçek emir. Tek bot"]};
+const S = {botlar: [], tf: [], isler: [], secBot: null, secIs: null, ofset: 0, sekme: "botlar"};
+const MOD_ADI = m => ({demo: "Demo", backtest: "Backtest", analiz: "Analiz", tarama: "Tarama", paper: "Paper"})[m] || m;
 const DURUM = {calisiyor: "Çalışıyor", durduruluyor: "Durduruluyor", bitti: "Bitti", hata: "Hata", durduruldu: "Durduruldu", kesildi: "Kesildi"};
 
 function bildir(m, hata) { const d = document.createElement("div"); d.textContent = m; if (hata) d.className = "hata";
@@ -186,7 +155,7 @@ function sekme(ad) {
   document.querySelectorAll("#sekmeler button").forEach(b => b.classList.toggle("aktif", b.dataset.s === ad));
   document.querySelectorAll("main > section").forEach(s => s.classList.toggle("gizli", s.id !== "s-" + ad));
   if (ad === "isler") islerYukle(); if (ad === "sonuclar") sonuclarYukle(); if (ad === "demo") demoYukle();
-  if (ad === "calistir") calCiz(); if (ad === "tarama") trCiz();
+  if (ad === "calistir") calCiz();
 }
 
 /* ---------------- botlar ---------------- */
@@ -205,7 +174,6 @@ function alanHtml(f, tur) {
   const sec = f.secenekler; let inp;
   if (f.tip === "bool") inp = `<label class="anahtar"><input type="checkbox" id="${id}" ${f.deger ? "checked" : ""}> ${f.deger ? "açık" : "kapalı"}</label>`;
   else if (sec) inp = `<select id="${id}">${sec.map(s => `<option ${String(s) === String(f.deger) ? "selected" : ""}>${esc(s)}</option>`).join("")}</select>`;
-  else if (f.ad.startsWith("backtest_")) inp = `<input type="date" id="${id}" value="${esc(f.deger)}">`;
   else if (["int", "float", "float_bos"].includes(f.tip)) inp = `<input type="number" id="${id}" value="${f.deger ?? ""}" step="${f.adim ?? "any"}" ${f.min != null ? `min="${f.min}"` : ""} ${f.max != null ? `max="${f.max}"` : ""}>`;
   else inp = `<input type="text" id="${id}" value="${esc(fmt(f.deger))}">`;
   return `<div class="alan ${farkli ? "farkli" : ""}"><label for="${id}">${esc(f.etiket || f.ad)}</label>${inp}
@@ -264,28 +232,17 @@ function botDetayCiz() {
 
 /* ---------------- calistir ---------------- */
 function calCiz() {
-  $("#modlar").innerHTML = Object.entries(MODLAR).map(([k, [ad, ac]]) => `<div class="secenek ${k === S.mod ? "secili" : ""}" data-m="${k}"><b>${ad}</b><span class="kucuk mut">${ac}</span></div>`).join("");
-  document.querySelectorAll("#modlar .secenek").forEach(o => o.onclick = () => { S.mod = o.dataset.m; calCiz(); });
-  const tek = S.mod === "demo", aktif = S.botlar.filter(b => b.aktif);
-  const onceki = new Set([...document.querySelectorAll("#calBotlar input:checked")].map(i => i.value));
-  $("#calBotlar").innerHTML = aktif.map((b, i) => `<label class="secenek"><input type="${tek ? "radio" : "checkbox"}" name="calBot" value="${esc(b.ad)}"
-     ${onceki.has(b.ad) || (!onceki.size && i === 0) ? "checked" : ""}> <b style="display:inline">${esc(b.ad)}</b>
-     <div class="kucuk mut">${esc(b.zaman_dilimi)} &middot; backtest ${esc(b.backtest[0])} &rarr; ${esc(b.backtest[1])}</div></label>`).join("") || '<div class="bos">Aktif bot yok</div>';
-  $("#donemAlani").classList.toggle("gizli", !["backtest", "analiz"].includes(S.mod));
-  $("#tekrarAlani").classList.toggle("gizli", S.mod !== "analiz");
-  $("#demoUyari").classList.toggle("gizli", S.mod !== "demo");
+  const aktif = S.botlar.filter(b => b.aktif);
+  const onceki = document.querySelector("#calBotlar input:checked")?.value;
+  $("#calBotlar").innerHTML = aktif.map((b, i) => `<label class="secenek"><input type="radio" name="calBot" value="${esc(b.ad)}"
+     ${b.ad === onceki || (!onceki && i === 0) ? "checked" : ""}> <b style="display:inline">${esc(b.ad)}</b>
+     <div class="kucuk mut">${esc(b.zaman_dilimi)}</div></label>`).join("") || '<div class="bos">Aktif bot yok</div>';
 }
 $("#calBaslat").onclick = dene(async () => {
-  const botlar = [...document.querySelectorAll("#calBotlar input:checked")].map(i => i.value);
-  if (!botlar.length) throw new Error("En az bir bot seç");
-  const secenek = {};
-  if (["backtest", "analiz"].includes(S.mod)) { secenek.donem = $("#calDonem").value;
-    if ($("#calBas").value && $("#calSon").value) { secenek.baslangic = $("#calBas").value; secenek.bitis = $("#calSon").value; }
-    else if ($("#calBas").value || $("#calSon").value) throw new Error("Özel tarih için hem başlangıç hem bitiş gir (ya da ikisini de boş bırak)");
-    if (secenek.donem !== "egitim" && !confirm("Test dönemi son kontrol içindir. Devam edilsin mi?")) return; }
-  if (S.mod === "analiz") secenek.tekrar = $("#calTekrar").value;
-  if (S.mod === "demo" && !confirm(`${botlar[0]} demo hesabında gerçek emirlerle çalışacak. Başlatılsın mı?`)) return;
-  const is = await api("/api/calistir", {mod: S.mod, botlar, secenek}); S.secIs = is.id; S.ofset = 0; bildir("Başlatıldı"); sekme("isler");
+  const bot = document.querySelector("#calBotlar input:checked")?.value;
+  if (!bot) throw new Error("Bir bot seç");
+  if (!confirm(`${bot} demo hesabında gerçek emirlerle çalışacak. Başlatılsın mı?`)) return;
+  const is = await api("/api/calistir", {bot}); S.secIs = is.id; S.ofset = 0; bildir("Başlatıldı"); sekme("isler");
 });
 
 /* ---------------- isler ---------------- */
@@ -294,18 +251,18 @@ const saat = t => new Date(t * 1000).toLocaleString("tr-TR", {day: "2-digit", mo
 async function islerYukle() { const j = await api("/api/isler"); S.isler = j.isler; if (!S.secIs && S.isler[0]) S.secIs = S.isler[0].id; isListeCiz(); isDetayCiz(); }
 function isListeCiz() {
   $("#isListe").innerHTML = S.isler.map(i => `<div class="oge ${i.id === S.secIs ? "secili" : ""}" data-id="${i.id}">
-    <div class="ust"><b>${MODLAR[i.mod]?.[0] || (i.mod === "tarama" ? "Tarama" : i.mod)}</b><span class="rozet ${i.durum}">${DURUM[i.durum] || i.durum}</span></div>
+    <div class="ust"><b>${MOD_ADI(i.mod)}</b><span class="rozet ${i.durum}">${DURUM[i.durum] || i.durum}</span></div>
     <div class="kucuk">${esc(i.botlar.join(", "))}</div><div class="kucuk mut">${saat(i.baslangic)} &middot; ${sure(i.baslangic, i.bitis)}</div></div>`).join("")
     || '<div class="bos">Henüz iş yok</div>';
   document.querySelectorAll("#isListe .oge").forEach(o => o.onclick = () => { S.secIs = o.dataset.id; S.ofset = 0; isListeCiz(); isDetayCiz(); });
 }
 function isDetayCiz() {
   const i = S.isler.find(x => x.id === S.secIs); if (!i) { $("#isDetay").innerHTML = '<div class="bos">Bir iş seç</div>'; return; }
-  const calisiyor = ["calisiyor", "durduruluyor"].includes(i.durum), canli = ["paper", "demo"].includes(i.mod);
+  const calisiyor = ["calisiyor", "durduruluyor"].includes(i.durum), canli = i.mod === "demo";
   const sec = Object.entries(i.secenek || {}).map(([k, v]) => `${esc(k)}=${esc(v)}`).join(" &middot; ");
   const klasor = i.klasor.replace(/^sonuclar[\\/]/, "");
   $("#isDetay").innerHTML = `<div class="satirlar" style="justify-content:space-between">
-      <div><h2>${MODLAR[i.mod]?.[0] || "Tarama"}: ${esc(i.botlar.join(", "))} <span class="rozet ${i.durum}" id="isDurum">${DURUM[i.durum]}</span></h2>
+      <div><h2>${MOD_ADI(i.mod)}: ${esc(i.botlar.join(", "))} <span class="rozet ${i.durum}" id="isDurum">${DURUM[i.durum]}</span></h2>
       <div class="kucuk mut">${saat(i.baslangic)} &middot; ${esc(klasor)}${sec ? " &middot; " + sec : ""}</div></div>
       <div class="satirlar">
         ${calisiyor ? `<button class="btn tehlike" id="isDur">Durdur</button>` : ""}
@@ -322,11 +279,9 @@ function isDetayCiz() {
     $("#isRapor").classList.remove("gizli"); window.open(`/dosya/${encodeURI(klasor)}/rapor.html`, "_blank"); });
 }
 function durdurSor(i) {
-  const metin = i.mod === "demo" ? "Demo botu durduruluyor. Açık pozisyonlar ne olsun?" :
-    i.mod === "paper" ? "Paper botu durdurulsun mu? Rapor yazılacak, açık sanal pozisyonlar rapora dahil edilmez." : "Bu iş durdurulsun mu?";
-  modal(`<h2>Durdur</h2><p>${metin}</p><div class="satirlar">
-    ${i.mod === "demo" ? `<button class="btn tehlike" data-p="kapat">Pozisyonları kapat</button><button class="btn ana" data-p="birak">Açık bırak (SL/TP borsada kalır)</button>`
-      : `<button class="btn tehlike" data-p="birak">Durdur</button>`}<button class="btn" data-p="">Vazgeç</button></div>`);
+  modal(`<h2>Durdur</h2><p>Demo botu durduruluyor. Açık pozisyonlar ne olsun?</p><div class="satirlar">
+    <button class="btn tehlike" data-p="kapat">Pozisyonları kapat</button><button class="btn ana" data-p="birak">Açık bırak (SL/TP borsada kalır)</button>
+    <button class="btn" data-p="">Vazgeç</button></div>`);
   document.querySelectorAll("#modalIc button").forEach(b => b.onclick = dene(async () => { modalKapat(); if (!b.dataset.p) return;
     await api(`/api/is/${i.id}/durdur`, {pozisyonlar: b.dataset.p}); bildir("Durdurma isteği gönderildi"); islerYukle(); }));
 }
@@ -353,56 +308,13 @@ async function sonuclarYukle() {
     <div class="kucuk mut">${esc(s.botlar.join(", ") || s.ad)}</div></div>`).join("") || '<div class="bos">Sonuç yok</div>';
   document.querySelectorAll("#sonucListe .oge").forEach(o => o.onclick = () => {
     document.querySelectorAll("#sonucListe .oge").forEach(x => x.classList.toggle("secili", x === o));
-    const ad = o.dataset.ad, url = `/dosya/${encodeURI(ad)}/rapor.html`, canli = /^(paper|demo)_/.test(ad);
+    const ad = o.dataset.ad, url = `/dosya/${encodeURI(ad)}/rapor.html`, canli = /^demo_/.test(ad);
     $("#sonucGoster").innerHTML = `<div class="satirlar" style="justify-content:space-between;margin-bottom:10px"><b>${esc(ad)}</b><div class="satirlar">
       ${canli ? '<button class="btn" id="sGuncelle">Raporu güncelle</button>' : ""}<a class="btn" href="${url}" target="_blank">Yeni sekmede aç</a></div></div>
-      ${o.dataset.r === "1" ? `<iframe src="${url}"></iframe>` : '<div class="bos">Bu kayıtta rapor yok. Paper/demo için "Raporu güncelle".</div>'}`;
+      ${o.dataset.r === "1" ? `<iframe src="${url}"></iframe>` : '<div class="bos">Bu kayıtta rapor yok. Demo kayıtları için "Raporu güncelle".</div>'}`;
     if ($("#sGuncelle")) $("#sGuncelle").onclick = dene(async () => { await api("/api/rapor", {klasor: ad}); o.dataset.r = "1"; o.click(); });
   });
 }
-
-/* ---------------- tarama ---------------- */
-function trCiz() {
-  const sec = $("#trBot").value || S.secBot;
-  $("#trBot").innerHTML = S.botlar.map(b => `<option ${b.ad === sec ? "selected" : ""}>${esc(b.ad)}</option>`).join("");
-  trParam();
-}
-function trParam() {
-  const b = S.botlar.find(x => x.ad === $("#trBot").value); if (!b) return;
-  const sinyal = $("#trOlcut").value === "sinyal";
-  $("#trUfukAlan").classList.toggle("gizli", !sinyal);
-  const ps = b.taranabilir.filter(p => !sinyal || p.ozel);
-  const satir = (k, bos) => `<div class="alan"><label>Parametre</label><select id="tr${k}ad">${bos ? '<option value="">— yok —</option>' : ""}
-      ${ps.map(p => `<option value="${esc(p.ad)}">${esc(p.ad)}${p.ozel ? "" : " (ortak)"}</option>`).join("")}</select><div class="ip" id="tr${k}ip"></div></div>
-    <div class="alan"><label>En az</label><input type="number" id="tr${k}min" step="any"></div>
-    <div class="alan"><label>En fazla</label><input type="number" id="tr${k}max" step="any"></div>
-    <div class="alan"><label>Adım</label><input type="number" id="tr${k}adim" step="any"></div>`;
-  $("#trX").innerHTML = ps.length ? satir("X", false) : '<div class="bos">Bu ölçüt için taranabilir parametre yok</div>';
-  $("#trY").innerHTML = ps.length ? satir("Y", true) : "";
-  const doldur = k => { const ad = $(`#tr${k}ad`)?.value, p = ps.find(x => x.ad === ad);
-    ["min", "max", "adim"].forEach(f => { const e = $(`#tr${k}${f}`); if (e) e.disabled = !p; });
-    if (!p) { $(`#tr${k}ip`).textContent = ""; ["min", "max", "adim"].forEach(f => $(`#tr${k}${f}`).value = ""); return say(); }
-    const a = p.adim, v = Number(p.deger), r = x => Math.round(x * 1e6) / 1e6;
-    let mn = r(v - 2 * a), mx = r(v + 2 * a); if (p.min != null) mn = Math.max(mn, p.min); if (p.max != null) mx = Math.min(mx, p.max);
-    $(`#tr${k}min`).value = mn; $(`#tr${k}max`).value = mx; $(`#tr${k}adim`).value = a;
-    $(`#tr${k}ip`).textContent = `${p.aciklama || ""} (şu an: ${p.deger})`; say(); };
-  const say = () => { const n = k => { const mn = +$(`#tr${k}min`)?.value, mx = +$(`#tr${k}max`)?.value, ad = +$(`#tr${k}adim`)?.value;
-      return $(`#tr${k}ad`)?.value && ad > 0 && mx >= mn ? Math.floor((mx - mn) / ad + 1e-9) + 1 : 1; };
-    const x = n("X"), y = $("#trYad")?.value ? n("Y") : 1;
-    $("#trSayi").textContent = `${x} x ${y} = ${x * y} kombinasyon` + (x > 25 || y > 25 ? " (her parametre için en fazla 25 değer)" : ""); };
-  ["X", "Y"].forEach(k => { if (!$(`#tr${k}ad`)) return; $(`#tr${k}ad`).onchange = () => doldur(k);
-    ["min", "max", "adim"].forEach(f => $(`#tr${k}${f}`).oninput = say); doldur(k); });
-}
-$("#trBot").onchange = trParam; $("#trOlcut").onchange = trParam;
-$("#trBaslat").onclick = dene(async () => {
-  const s = {olcut: $("#trOlcut").value, ufuk: $("#trUfuk").value, donem: $("#trDonem").value,
-    x: $("#trXad")?.value, xmin: $("#trXmin")?.value, xmax: $("#trXmax")?.value, xadim: $("#trXadim")?.value};
-  if (!s.x) throw new Error("Parametre seç");
-  if ($("#trYad")?.value) Object.assign(s, {y: $("#trYad").value, ymin: $("#trYmin").value, ymax: $("#trYmax").value, yadim: $("#trYadim").value});
-  if (s.y === s.x) throw new Error("İki parametre farklı olmalı");
-  if (s.donem === "test" && !confirm("Test dönemi son kontrol içindir. Devam edilsin mi?")) return;
-  const is = await api("/api/calistir", {mod: "tarama", botlar: [$("#trBot").value], secenek: s}); S.secIs = is.id; bildir("Tarama başlatıldı"); sekme("isler");
-});
 
 /* ---------------- demo ---------------- */
 let demoZaman = null;

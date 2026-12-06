@@ -1,6 +1,6 @@
 """Kontrol paneli sunucusu. Sadece Python standart kutuphanesi (ek paket yok).
-Isler (backtest, analiz, tarama, paper, demo) ayri surec olarak runner.py ile calisir; panel kapansa da
-kayitlar sonuclar/ altinda kalir. Giris tek sifreyle (PANEL_SIFRE)."""
+Demo isleri ayri surec olarak runner.py ile calisir; panel kapansa da kayitlar sonuclar/ altinda kalir.
+Ayni anda tek demo isi calisir. Giris tek sifreyle (PANEL_SIFRE)."""
 import hmac
 import json
 import mimetypes
@@ -26,7 +26,6 @@ SONUC = os.path.join(KOK, "sonuclar")
 KAYIT = os.path.join(SONUC, "_isler.json")
 STATIK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "index.html")
 OTURUM_SN = 7 * 24 * 3600
-MOD_ADLARI = {"backtest": "Backtest", "analiz": "Analiz", "tarama": "Tarama", "paper": "Paper", "demo": "Demo"}
 
 
 class Hata(Exception):
@@ -67,47 +66,28 @@ class Isler:
                 out.append(i)
             return out
 
-    def baslat(self, mod: str, botlar: list, secenek: dict) -> dict:
-        if mod not in MOD_ADLARI:
-            raise Hata("bilinmeyen mod")
-        tum = P.botlari_bul(yeniden=True)
-        if not botlar or any(b not in tum for b in botlar):
+    def baslat(self, bot: str) -> dict:
+        if bot not in P.botlari_bul(yeniden=True):
             raise Hata("gecersiz ya da pasif bot secimi")
-        if mod in ("demo", "tarama") and len(botlar) != 1:
-            raise Hata(f"{MOD_ADLARI[mod]} icin tek bot secilmeli")
         with self.kilit:
-            if mod == "demo" and any(i["mod"] == "demo" and i["durum"] in ("calisiyor", "durduruluyor")
-                                     for i in self.isler.values()):
+            if any(i["durum"] in ("calisiyor", "durduruluyor") for i in self.isler.values()):
                 raise Hata("Zaten calisan bir demo isi var. Ayni anda tek demo botu calisabilir.")
-            if mod == "demo":
-                from dotenv import dotenv_values
-                env = {**dotenv_values(os.path.join(KOK, ".env")), **os.environ}
-                if not env.get("BINANCE_FUTURES_KEY") or not env.get("BINANCE_FUTURES_SECRET"):
-                    raise Hata(".env dosyasinda BINANCE_FUTURES_KEY / BINANCE_FUTURES_SECRET yok")
+            from dotenv import dotenv_values
+            env = {**dotenv_values(os.path.join(KOK, ".env")), **os.environ}
+            if not env.get("BINANCE_FUTURES_KEY") or not env.get("BINANCE_FUTURES_SECRET"):
+                raise Hata(".env dosyasinda BINANCE_FUTURES_KEY / BINANCE_FUTURES_SECRET yok")
             kimlik = secrets.token_hex(3)
-            klasor = os.path.join("sonuclar", f"{mod}_{datetime.now():%Y%m%d_%H%M%S}_{kimlik}")
+            klasor = os.path.join("sonuclar", f"demo_{datetime.now():%Y%m%d_%H%M%S}_{kimlik}")
             os.makedirs(os.path.join(KOK, klasor), exist_ok=True)
-            arg = [sys.executable, "-u", os.path.join(KOK, "runner.py"), mod, "--bot", ",".join(botlar),
+            arg = [sys.executable, "-u", os.path.join(KOK, "runner.py"), "demo", "--bot", bot,
                    "--klasor", os.path.join(KOK, klasor)]
-            if mod in ("backtest", "analiz", "tarama"):
-                arg += ["--donem", secenek.get("donem") or "egitim"]
-                if secenek.get("baslangic") and secenek.get("bitis"):
-                    arg += ["--baslangic", secenek["baslangic"], "--bitis", secenek["bitis"]]
-            if mod == "analiz":
-                arg += ["--tekrar", str(int(secenek.get("tekrar") or 10))]
-            if mod == "tarama":
-                for k in ("x", "xmin", "xmax", "xadim", "y", "ymin", "ymax", "yadim", "olcut", "ufuk"):
-                    v = secenek.get(k)
-                    if v not in (None, ""):
-                        arg += [f"--{k}", str(v)]
             log = open(os.path.join(KOK, klasor, "konsol.log"), "ab")
             env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
             kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
             proc = subprocess.Popen(arg, cwd=KOK, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                     env=env, **kw)
             log.close()
-            ozet = {k: v for k, v in secenek.items() if v not in (None, "")}
-            is_ = {"id": kimlik, "mod": mod, "botlar": botlar, "secenek": ozet, "durum": "calisiyor",
+            is_ = {"id": kimlik, "mod": "demo", "botlar": [bot], "secenek": {}, "durum": "calisiyor",
                    "baslangic": time.time(), "bitis": None, "klasor": klasor, "pid": proc.pid, "kod": None}
             self.isler[kimlik], self.surecler[kimlik] = is_, proc
             self._kaydet()
@@ -131,17 +111,14 @@ class Isler:
                 raise Hata("bu is calismiyor")
             i["durum"] = "durduruluyor"
             self._kaydet()
-        if i["mod"] in ("paper", "demo"):            # duzgun kapanis: rapor yazilsin, demo'da pozisyon sorusu
-            with open(os.path.join(KOK, i["klasor"], "KONTROL"), "w", encoding="utf-8") as f:
-                f.write("kapat" if pozisyonlar == "kapat" else "birak")
+        with open(os.path.join(KOK, i["klasor"], "KONTROL"), "w", encoding="utf-8") as f:   # duzgun kapanis + rapor
+            f.write("kapat" if pozisyonlar == "kapat" else "birak")
 
-            def zorla():
-                time.sleep(120)
-                if proc.poll() is None:
-                    proc.terminate()
-            threading.Thread(target=zorla, daemon=True).start()
-        else:
-            proc.terminate()
+        def zorla():
+            time.sleep(120)
+            if proc.poll() is None:
+                proc.terminate()
+        threading.Thread(target=zorla, daemon=True).start()
 
     def log(self, kimlik: str, ofset: int):
         i = self.isler.get(kimlik)
@@ -179,21 +156,10 @@ class Isler:
 
 # ======================= yardimcilar =======================
 def bot_bilgileri():
-    from core.tarama import parametre_bilgisi, taranabilirler
     out = []
-    for ad, b in P.botlari_bul(hepsi=True, yeniden=True).items():
+    for b in P.botlari_bul(hepsi=True, yeniden=True).values():
         oz = P.ayar_ozeti(b)
-        tb = []
-        for k in taranabilirler(b):
-            bi = parametre_bilgisi(b, k)
-            meta = b.PARAMETRELER[k] if bi["ozel"] else None
-            adim = (meta.adim if meta else P.ORTAK_ALANLAR[k]["adim"]) or (1 if bi["tip"] == "int" else 0.1)
-            deger = b.AYARLAR.p.get(k) if bi["ozel"] else getattr(b.AYARLAR, k)
-            tb.append({"ad": k, **bi, "adim": adim, "deger": deger,
-                       "aciklama": meta.aciklama if meta else P.ORTAK_ALANLAR[k]["aciklama"]})
-        oz["taranabilir"] = tb
         oz["zaman_dilimi"] = b.AYARLAR.zaman_dilimi
-        oz["backtest"] = [b.AYARLAR.backtest_baslangic, b.AYARLAR.backtest_bitis]
         out.append(oz)
     return out
 
@@ -260,7 +226,7 @@ def sonuc_listesi():
 
 
 def rapor_guncelle(klasor_adi: str):
-    """Calisan ya da biten paper/demo kaydindan rapor.html uret."""
+    """Calisan ya da biten demo kaydindan rapor.html uret."""
     from core.rapor import html_rapor, klasorden_sonuclar
     yol = os.path.realpath(os.path.join(SONUC, klasor_adi))
     if not yol.startswith(os.path.realpath(SONUC) + os.sep) or not os.path.isdir(yol):
@@ -443,7 +409,7 @@ class Istek(BaseHTTPRequestHandler):
                     raise Hata("bilinmeyen islem", 404)
                 return self._json({"tamam": True})
             if p == ["calistir"]:
-                return self._json(isl.baslat(g.get("mod"), list(g.get("botlar") or []), g.get("secenek") or {}))
+                return self._json(isl.baslat(str(g.get("bot") or "")))
             if len(p) == 3 and p[0] == "is" and p[2] == "durdur":
                 isl.durdur(p[1], g.get("pozisyonlar") or "birak")
                 return self._json({"tamam": True})

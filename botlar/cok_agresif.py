@@ -24,10 +24,9 @@ AYARLAR = BotAyarlari(
     zaman_stopu_mum=48,           # 4 saat
     bekleme_mum=6,                # 30 dk
     funding_esik=None,
-    backtest_baslangic="2026-06-01", backtest_bitis="2026-11-30",
 )
 
-# Bota ozel parametreler: panelden degistirilebilir, taramada kullanilabilir
+# Bota ozel parametreler: panelden degistirilebilir
 PARAMETRELER = {
     "ema_n": Param(50, 5, 300, 5, "Trend EMA periyodu (ana mum)"),
     "rsi_n": Param(14, 3, 50, 1, "RSI periyodu"),

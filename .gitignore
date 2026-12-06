@@ -5,3 +5,6 @@ sonuclar/
 # indirilen piyasa verisi buyuk, git e girmez; sabitlenmis coin listeleri ise girer (her yerde ayni coinler)
 data/*
 !data/evren_*.json
+
+# Claude Code proje notlari (sadece yerel)
+CLAUDE.md
