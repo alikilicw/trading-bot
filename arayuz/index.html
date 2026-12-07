@@ -35,6 +35,15 @@ main{max-width:1320px;margin:0 auto;padding:20px}
 .btn{text-decoration:none;display:inline-block;color:var(--fg);border:1px solid var(--cizgi);background:var(--kart);padding:7px 14px;border-radius:7px;cursor:pointer}
 .btn:hover{border-color:var(--ana)}.btn.ana{background:var(--ana);border-color:var(--ana);color:#fff}
 .btn.tehlike{color:var(--kirmizi)}.btn:disabled{opacity:.5;cursor:default}.btn.kucuk{padding:3px 9px;font-size:12px}
+.btn.yukleniyor{opacity:.8;cursor:progress}
+.btn.yukleniyor::before{content:"";display:inline-block;width:.85em;height:.85em;margin-right:6px;vertical-align:-.1em;
+  border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:don .7s linear infinite}
+@keyframes don{to{transform:rotate(360deg)}}
+#yukBar{position:fixed;top:0;left:0;right:0;height:3px;z-index:40;overflow:hidden;pointer-events:none;opacity:0;transition:opacity .15s}
+#yukBar.acik{opacity:1;transition-delay:.15s}
+#yukBar::before{content:"";position:absolute;top:0;bottom:0;width:35%;background:var(--ana);animation:kay 1s ease-in-out infinite}
+@keyframes kay{from{left:-35%}to{left:100%}}
+body.mesgul{cursor:progress}
 .satirlar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .ara{justify-content:space-between}
 h2{font-size:18px;margin:0 0 4px}h3{font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--mut);margin:22px 0 10px}
@@ -121,6 +130,7 @@ details summary{cursor:pointer;color:var(--ana);margin-bottom:10px}
 
 <div id="modal"><div class="kart" id="modalIc"></div></div>
 <div id="bildirim"></div>
+<div id="yukBar"></div>
 
 <script>
 const $ = s => document.querySelector(s);
@@ -139,7 +149,22 @@ async function api(yol, govde) {
   if (!r.ok) throw new Error(j.hata || r.statusText);
   return j;
 }
-const dene = fn => async (...a) => { try { return await fn(...a); } catch (e) { if (e.message !== "Oturum gerekli") bildir(e.message, true); } };
+/* Yukleniyor gostergesi: ustteki ince cubuk (bekleyen islem varken) + tiklanan butonda donen simge.
+   Buton islem bitene kadar kilitlenir (cift tiklama ikinci istegi gondermez). */
+let mesgulSayac = 0;
+function mesgul(d) { mesgulSayac = Math.max(0, mesgulSayac + d);
+  $("#yukBar").classList.toggle("acik", mesgulSayac > 0); document.body.classList.toggle("mesgul", mesgulSayac > 0); }
+function butonMesgul(btn, acik) { if (!btn) return; btn.classList.toggle("yukleniyor", acik); if (btn.tagName === "BUTTON") btn.disabled = acik; }
+/* dene(fn): hatayi bildirim olarak gosterir ve yukleniyor gostergesini yonetir.
+   sessiz=true: arka plan yenilemeleri (gosterge yok). */
+const dene = (fn, sessiz = false) => async (...a) => {
+  const hedef = !sessiz && a[0] instanceof Event ? a[0].currentTarget : null;
+  const btn = hedef?.matches?.("button, .btn") ? hedef : null;
+  if (btn?.classList.contains("yukleniyor")) return;
+  butonMesgul(btn, true); if (!sessiz) mesgul(1);
+  try { return await fn(...a); } catch (e) { if (e.message !== "Oturum gerekli") bildir(e.message, true); }
+  finally { if (!sessiz) mesgul(-1); butonMesgul(btn, false); }
+};
 function modal(html) { $("#modalIc").innerHTML = html; $("#modal").style.display = "flex"; }
 function modalKapat() { $("#modal").style.display = "none"; }
 $("#modal").addEventListener("click", e => { if (e.target.id === "modal") modalKapat(); });
@@ -153,8 +178,10 @@ const rozet = d => `<span class="rozet ${d}">${DURUM[d] || d}</span>`;
 function girisGoster() { $("#giris").style.display = "flex"; $("#sifre").focus(); }
 $("#girisForm").addEventListener("submit", async e => {
   e.preventDefault(); $("#girisHata").textContent = "";
-  try { await api("/api/giris", {sifre: $("#sifre").value}); $("#sifre").value = ""; $("#giris").style.display = "none"; yukle(); }
+  const btn = $("#girisForm button"); if (btn.disabled) return; butonMesgul(btn, true);
+  try { await api("/api/giris", {sifre: $("#sifre").value}); $("#sifre").value = ""; $("#giris").style.display = "none"; dene(yukle)(); }
   catch (er) { $("#girisHata").textContent = er.message; }
+  finally { butonMesgul(btn, false); }
 });
 $("#cikisBtn").onclick = dene(async () => { await api("/api/cikis", {}); girisGoster(); });
 $$("#sekmeler button").forEach(b => b.onclick = () => sekme(b.dataset.s));
@@ -162,7 +189,8 @@ function sekme(ad) {
   S.sekme = ad; S.logId = null; window.scrollTo(0, 0);
   $$("#sekmeler button").forEach(b => b.classList.toggle("aktif", b.dataset.s === ad));
   $$("main > section").forEach(s => s.classList.toggle("gizli", s.id !== "s-" + ad));
-  ({botlar: botlarYukle, stratejiler: stratejilerYukle, calistirmalar: calistirmalarYukle, hesap: hesapYukle, genel: genelYukle})[ad]?.();
+  const f = ({botlar: botlarYukle, stratejiler: stratejilerYukle, calistirmalar: calistirmalarYukle, hesap: hesapYukle, genel: genelYukle})[ad];
+  if (f) return dene(f)();
 }
 function motorGoster(m) { const r = $("#motorRozet"); if (!m) return;
   r.className = "rozet " + (m.canli ? "canli" : "olu"); r.textContent = m.canli ? `motor: ${m.bot_sayisi ?? 0} bot` : "motor çalışmıyor"; }
@@ -355,14 +383,14 @@ async function botBaslat(b, onay = false) {
       <div class="satirlar"><button class="btn ana" id="basEvet">Yine de başlat</button><button class="btn" id="basHayir">Vazgeç</button></div>`);
     $("#basHayir").onclick = modalKapat; $("#basEvet").onclick = dene(async () => { modalKapat(); await botBaslat(b, true); }); return;
   }
-  bildir("Başlatma isteği motora gönderildi"); await botlarYukle(); setTimeout(dene(botlarYukle), 4000);
+  bildir("Başlatma isteği motora gönderildi"); await botlarYukle(); setTimeout(dene(botlarYukle, true), 4000);
 }
 function durdurSor(cid, sonra) {
   modal(`<h2>Durdur</h2><p>Bot durduruluyor. Açık pozisyonlar ne olsun?</p><div class="satirlar">
     <button class="btn tehlike" data-p="kapat">Pozisyonları kapat</button><button class="btn ana" data-p="birak">Açık bırak (SL/TP borsada kalır)</button>
     <button class="btn" data-p="">Vazgeç</button></div>`);
   $$("#modalIc button").forEach(x => x.onclick = dene(async () => { modalKapat(); if (!x.dataset.p) return;
-    const r = await api(`/api/calistirma/${cid}/durdur`, {pozisyonlar: x.dataset.p}); bildir(r.not || "Durdurma isteği gönderildi"); await sonra?.(); setTimeout(dene(sonra), 4000); }));
+    const r = await api(`/api/calistirma/${cid}/durdur`, {pozisyonlar: x.dataset.p}); bildir(r.not || "Durdurma isteği gönderildi"); await sonra?.(); setTimeout(dene(sonra, true), 4000); }));
 }
 function calTablo(liste, botIci) {
   if (!liste.length) return '<div class="bos">Henüz çalıştırma yok</div>';
@@ -415,9 +443,7 @@ async function strDetayCiz() {
     coinSecici("yeniCoin", null, typeof s.bot_coin_onerisi === "string" ? s.bot_coin_onerisi : null);
     $("#uretEvet").onclick = dene(async () => { const ad = $("#yeniAd").value.trim();
       const govde = {ad, coinler: $("#yeniCoin").value.split(",").filter(Boolean)};
-      $("#uretEvet").disabled = true;
-      try { const r = await api(`${yol}/bot_uret`, govde); modalKapat(); bildir(`${ad} üretildi`); S.secBot = r.id; sekme("botlar"); }
-      finally { const e = $("#uretEvet"); if (e) e.disabled = false; } });
+      const r = await api(`${yol}/bot_uret`, govde); modalKapat(); bildir(`${ad} üretildi`); S.secBot = r.id; sekme("botlar"); });
   };
 }
 
@@ -452,7 +478,7 @@ async function hesapYukle() {
   } catch (e) { $("#hesapIcerik").innerHTML = `<div class="kart neg">${esc(e.message)}</div>`; }
   hesapZaman = setTimeout(hesapYukle, 15000);
 }
-$("#hesapYenile").onclick = () => hesapYukle();
+$("#hesapYenile").onclick = dene(() => hesapYukle());
 
 /* ---------------- genel ---------------- */
 async function genelYukle() {
@@ -473,7 +499,7 @@ async function genelYukle() {
       ${m.canli ? "" : '<div class="satirlar" style="margin-top:12px"><button class="btn ana" id="gMotor">Motoru başlat</button></div>'}</div></div>
     <h3>Sistem logu</h3><pre class="log" id="sistemLog"></pre>`;
   $("#gKaydet").onclick = dene(async () => { await api("/api/genel/kaydet", {hesap_gunluk_zarar_limiti: $("#gHesapLimit").value}); bildir("Kaydedildi"); genelYukle(); });
-  if ($("#gMotor")) $("#gMotor").onclick = dene(async () => { await api("/api/motor/baslat", {}); bildir("Motor başlatılıyor"); setTimeout(dene(genelYukle), 4000); });
+  if ($("#gMotor")) $("#gMotor").onclick = dene(async () => { await api("/api/motor/baslat", {}); bildir("Motor başlatılıyor"); setTimeout(dene(genelYukle, true), 4000); });
   logBaslat("sistem", $("#sistemLog"));
 }
 
@@ -481,7 +507,7 @@ async function genelYukle() {
 async function yukle() { const o = await api("/api/ozet"); S.kat = o.kategoriler; S.tf = o.zaman_dilimleri; motorGoster(o.motor); sekme(S.sekme);
   setInterval(dene(async () => { const j = await api("/api/botlar"); motorGoster(j.motor);
     if (S.sekme !== "botlar") return; const once = JSON.stringify(S.botlar.map(b => [b.id, b.durum]));
-    S.botlar = j.botlar; if (once !== JSON.stringify(S.botlar.map(b => [b.id, b.durum]))) { botListeCiz(); if (S.secBot) await botDetayCiz(); } }), 5000); }
+    S.botlar = j.botlar; if (once !== JSON.stringify(S.botlar.map(b => [b.id, b.durum]))) { botListeCiz(); if (S.secBot) await botDetayCiz(); } }, true), 5000); }
 (async () => { const j = await fetch("/api/ben").then(r => r.json()).catch(() => ({})); if (j.giris) dene(yukle)(); else girisGoster(); })();
 </script>
 </body>
