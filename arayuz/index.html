@@ -370,11 +370,12 @@ function calTablo(liste, botIci) {
     ${liste.map(c => `<tr class="tik ${c.id === S.secCal ? "secili" : ""}" data-id="${c.id}"><td>${c.id}</td>${botIci ? "" : `<td>${esc(c.bot_ad)}<div class="kucuk mut">${esc(c.strateji)} v${c.strateji_surum}</div></td>`}
       <td>${zaman(c.baslangic)}</td><td>${sure(c.baslangic, c.bitis)}</td><td>${rozet(c.durum)}${c.neden ? `<div class="kucuk mut">${esc(c.neden)}</div>` : ""}</td>
       <td>${c.islem}</td><td class="${c.net > 0 ? "poz" : c.net < 0 ? "neg" : ""}">${para(c.net)}</td>
-      <td class="satirlar"><a class="btn kucuk" href="/rapor/${c.id}" target="_blank">Rapor</a>${AKTIF.includes(c.durum) ? "" : `<button class="btn kucuk tehlike" data-sil="${c.id}">Sil</button>`}</td></tr>`).join("")}</tbody></table>`;
+      <td class="satirlar"><a class="btn kucuk" href="/rapor/${c.id}" target="_blank">Rapor</a>${AKTIF.includes(c.durum) ? `<button class="btn kucuk tehlike" data-dur="${c.id}" ${c.durum === "durduruluyor" ? "disabled" : ""}>Durdur</button>` : `<button class="btn kucuk tehlike" data-sil="${c.id}">Sil</button>`}</td></tr>`).join("")}</tbody></table>`;
 }
 function calTabloBagla(kap, sec) {
   $$(`${kap} tr.tik`).forEach(tr => tr.onclick = e => { if (e.target.closest("a,button")) return; S.secCal = +tr.dataset.id;
     $$(`${kap} tr.tik`).forEach(x => x.classList.toggle("secili", x === tr)); sec(S.secCal); });
+  $$(`${kap} [data-dur]`).forEach(x => x.onclick = () => durdurSor(+x.dataset.dur, () => sekme(S.sekme)));
   $$(`${kap} [data-sil]`).forEach(x => x.onclick = dene(async () => { if (!confirm(`Çalıştırma #${x.dataset.sil} ve tüm kayıtları (işlemler, bakiye, log) kalıcı olarak silinsin mi?`)) return;
     await api(`/api/calistirma/${x.dataset.sil}/sil`, {}); bildir("Silindi"); sekme(S.sekme); }));
 }
