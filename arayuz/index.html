@@ -69,6 +69,18 @@ textarea.json{width:100%;min-height:260px;padding:10px;border:1px solid var(--ci
 .ikili{display:grid;grid-template-columns:1fr 1fr;gap:16px}@media(max-width:860px){.ikili{grid-template-columns:1fr}}
 details summary{cursor:pointer;color:var(--ana);margin-bottom:10px}
 .deg{font-size:12px}.deg b{font-weight:600}
+.cs{position:relative}
+.cs-secili{display:flex;flex-wrap:wrap;gap:5px;min-height:34px;padding:5px;border:1px solid var(--cizgi);border-radius:7px;background:var(--bg)}
+.cs-cip{display:inline-flex;align-items:center;gap:4px;background:var(--ana2);border:1px solid var(--cizgi);border-radius:99px;padding:1px 4px 1px 9px;font-size:12px}
+.cs-cip.cakisma{border-color:var(--kirmizi)}
+.cs-cip button{border:0;background:none;cursor:pointer;color:var(--mut);padding:0 4px;font-size:14px;line-height:1}
+.cs-cip button:hover{color:var(--kirmizi)}
+.cs-arac{display:flex;gap:6px;margin-top:6px;align-items:center;flex-wrap:wrap}
+.cs-arac input{flex:1;min-width:180px}
+.cs-liste{margin-top:6px;max-height:260px;overflow:auto;background:var(--kart);border:1px solid var(--cizgi);border-radius:8px}
+.cs-satir{display:grid;grid-template-columns:90px 1fr 70px auto;gap:8px;align-items:center;padding:6px 10px;cursor:pointer;font-size:13px;font-variant-numeric:tabular-nums}
+.cs-satir:hover,.cs-satir.odak{background:var(--ana2)}
+.cs-satir .rozet{justify-self:end}
 </style>
 </head>
 <body>
@@ -160,7 +172,7 @@ function alanHtml(f, on, opt = {}) {
   const id = `${on}_${f.ad}`; let inp;
   if (f.tip === "bool") inp = `<label class="anahtar"><input type="checkbox" id="${id}" ${f.deger ? "checked" : ""}> açık</label>`;
   else if (f.secenekler) inp = `<select id="${id}">${f.secenekler.map(s => `<option ${String(s) === String(f.deger) ? "selected" : ""}>${esc(s)}</option>`).join("")}</select>`;
-  else if (f.tip === "liste") inp = `<textarea id="${id}" placeholder="BTC, ETH, SOL">${esc((f.deger || []).join(", "))}</textarea>`;
+  else if (f.tip === "liste") inp = `<div class="cs" data-cs="${id}"></div><input type="hidden" id="${id}" value="${esc((f.deger || []).join(","))}">`;
   else if (f.tip === "int" || f.tip === "float") inp = `<input type="number" id="${id}" value="${f.deger ?? ""}" step="${f.adim ?? "any"}" ${f.min != null ? `min="${f.min}"` : ""} ${f.max != null ? `max="${f.max}"` : ""} ${f.bos_olabilir ? 'placeholder="boş = kapalı"' : ""}>`;
   else inp = `<input type="text" id="${id}" value="${esc(f.deger ?? "")}">`;
   const farkli = opt.isaretsiz ? false : opt.referans ? f.farkli : fmt(f.deger) !== fmt(f.varsayilan);
@@ -194,6 +206,72 @@ async function onayliStrateji(yol, govde, baslik, sonra) {
 }
 function jsonKopyalaBtn(btn, ta) { btn.onclick = async () => { try { await navigator.clipboard.writeText(ta.value); } catch (e) { ta.select(); document.execCommand("copy"); } bildir("Kopyalandı"); }; }
 
+/* ---------------- coin secici ----------------
+   Gizli input (#id) virgullu listeyi tutar (formOku onu okur). Liste ilk tiklamada Binance'ten gelir (5 dk sunucu onbellegi).
+   botId: bu botun kendi coinleri "baska botta" sayilmaz. oneri: "top30_alt" gibi; liste gelince bos secimi doldurur. */
+const TOPLAR = ["top5", "top10", "top20", "top30", "top50", "top10_alt", "top20_alt", "top30_alt", "top50_alt"];
+async function coinVerisi(yenile) {
+  if (!S.coinVeri || yenile) S.coinVeri = await api(`/api/coinler${yenile ? "?yenile=1" : ""}`);
+  return S.coinVeri;
+}
+const hacimYaz = v => v >= 1e9 ? (v / 1e9).toFixed(1) + " Mr$" : v >= 1e6 ? (v / 1e6).toFixed(1) + " Mn$" : v >= 1e3 ? (v / 1e3).toFixed(0) + " B$" : Math.round(v) + " $";
+function coinSecici(id, botId, oneri) {
+  const kap = document.querySelector(`[data-cs="${id}"]`), gizli = $("#" + id); if (!kap) return;
+  let secili = gizli.value.split(",").filter(Boolean), veri = null, odak = 0;
+  kap.innerHTML = `<div class="cs-secili"></div><div class="cs-arac"><input type="text" class="tam" placeholder="Coin ara ve ekle (tıkla: Binance listesi)" autocomplete="off">
+    <select class="kucuk"><option value="">Hacme göre doldur...</option>${TOPLAR.map(t => `<option>${t}</option>`).join("")}</select>
+    <button type="button" class="btn kucuk">Temizle</button><span class="kucuk mut"></span></div><div class="cs-liste gizli"></div>`;
+  const kutu = kap.querySelector(".cs-secili"), ara = kap.querySelector("input"), sec = kap.querySelector("select"),
+    temizle = kap.querySelector("button"), sayac = kap.querySelector("span.mut"), liste = kap.querySelector(".cs-liste");
+  const baskalari = c => (veri?.kullanan[c] || []).filter(x => x.id !== botId);
+  const etiket = c => { const b = baskalari(c), cal = b.filter(x => x.calisiyor);
+    return cal.length ? `<span class="rozet hata" title="Çalışan bot">${esc(cal.map(x => x.ad).join(", "))}</span>`
+      : b.length ? `<span class="rozet" title="Bu coin başka botlarda da var">${esc(b.map(x => x.ad).join(", "))}</span>` : ""; };
+  function yaz() {
+    gizli.value = secili.join(",");
+    kutu.innerHTML = secili.map(c => `<span class="cs-cip ${baskalari(c).some(x => x.calisiyor) ? "cakisma" : ""}" title="${esc(baskalari(c).map(x => x.ad + (x.calisiyor ? " (çalışıyor)" : "")).join(", "))}">${esc(c)}<button type="button" data-c="${esc(c)}" title="Çıkar">×</button></span>`).join("")
+      || '<span class="mut kucuk" style="padding:4px">Coin seçilmedi</span>';
+    kutu.querySelectorAll("button").forEach(x => x.onclick = () => { secili = secili.filter(c => c !== x.dataset.c); yaz(); if (!liste.classList.contains("gizli")) listele(); });
+    const cak = secili.filter(c => baskalari(c).some(x => x.calisiyor)).length;
+    sayac.textContent = `${secili.length} coin` + (cak ? ` · ${cak} tanesi çalışan bir botta` : "");
+  }
+  function adaylar() { const q = ara.value.trim().toUpperCase();
+    const l = veri.coinler.filter(x => !secili.includes(x.coin) && (!q || x.coin.includes(q)));
+    if (q) l.sort((a, b) => (b.coin.startsWith(q) - a.coin.startsWith(q)) || (b.hacim - a.hacim));
+    return l.slice(0, 150); }
+  function listele() {
+    if (!veri) return; const l = adaylar(); odak = Math.min(odak, Math.max(0, l.length - 1));
+    liste.innerHTML = l.map((x, i) => `<div class="cs-satir ${i === odak ? "odak" : ""}" data-c="${esc(x.coin)}"><b>${esc(x.coin)}</b>
+      <span class="mut">${hacimYaz(x.hacim)}</span><span class="${x.degisim > 0 ? "poz" : x.degisim < 0 ? "neg" : "mut"}">${x.degisim == null ? "" : (x.degisim > 0 ? "+" : "") + Number(x.degisim).toFixed(1) + "%"}</span>${etiket(x.coin)}</div>`).join("")
+      || '<div class="bos">Eşleşen coin yok</div>';
+    liste.querySelectorAll(".cs-satir").forEach(r => r.onmousedown = e => { e.preventDefault(); ekle(r.dataset.c); });
+  }
+  function ekle(c) { if (c && !secili.includes(c)) secili.push(c); ara.value = ""; odak = 0; yaz(); listele(); ara.focus(); }
+  async function yukleVeri() {
+    if (veri) return veri;
+    ara.placeholder = "Binance'ten coin listesi alınıyor..."; ara.disabled = true;
+    try { veri = await coinVerisi(); } finally { ara.disabled = false; ara.placeholder = "Coin ara ve ekle (BTC, SOL...)"; }
+    yaz(); return veri;
+  }
+  ara.onfocus = dene(async () => { await yukleVeri(); liste.classList.remove("gizli"); listele(); ara.focus(); });
+  ara.oninput = () => { odak = 0; listele(); };
+  ara.onblur = () => setTimeout(() => liste.classList.add("gizli"), 150);
+  ara.onkeydown = e => { const l = veri ? adaylar() : [];
+    if (e.key === "ArrowDown") { odak = Math.min(odak + 1, l.length - 1); listele(); e.preventDefault(); }
+    else if (e.key === "ArrowUp") { odak = Math.max(odak - 1, 0); listele(); e.preventDefault(); }
+    else if (e.key === "Enter") { e.preventDefault(); if (l[odak]) ekle(l[odak].coin); }
+    else if (e.key === "Escape") liste.classList.add("gizli");
+    else if (e.key === "Backspace" && !ara.value && secili.length) { secili.pop(); yaz(); listele(); } };
+  const doldur = async t => { const v = await yukleVeri(); const alt = t.endsWith("_alt"), n = parseInt(t.slice(3));
+    secili = v.coinler.filter(x => !(alt && ["BTC", "ETH"].includes(x.coin))).slice(0, n).map(x => x.coin); yaz(); };
+  sec.onchange = dene(async () => { const t = sec.value; sec.value = ""; if (!t) return;
+    if (secili.length && !confirm(`Seçili ${secili.length} coin, ${t} listesiyle değiştirilsin mi?`)) return; await doldur(t); bildir(`${t}: ${secili.length} coin seçildi`); });
+  temizle.onclick = () => { secili = []; yaz(); };
+  yaz();
+  if (oneri && !secili.length && TOPLAR.includes(oneri)) dene(() => doldur(oneri))();
+  else if (secili.length) coinVerisi().then(v => { veri = v; yaz(); }).catch(() => {});   // diger botlarla cakismayi goster
+}
+
 /* ---------------- log izleyici ---------------- */
 let logZaman = null;
 function logBaslat(kimlik, el) { clearTimeout(logZaman); S.logId = kimlik; S.logSon = 0; el.textContent = ""; logGetir(el, kimlik); }
@@ -210,7 +288,7 @@ async function logGetir(el, kimlik) {
 }
 
 /* ---------------- botlar ---------------- */
-async function botlarYukle() { const j = await api("/api/botlar"); S.botlar = j.botlar; motorGoster(j.motor);
+async function botlarYukle() { S.coinVeri = null; const j = await api("/api/botlar"); S.botlar = j.botlar; motorGoster(j.motor);
   if (!S.botlar.find(b => b.id === S.secBot)) S.secBot = S.botlar[0]?.id ?? null; botListeCiz(); if (S.secBot) await botDetayCiz(); else $("#botDetay").innerHTML = '<div class="bos">Henüz bot yok. Stratejiler sekmesinden bir stratejiden bot üret.</div>'; }
 function botListeCiz() {
   $("#botListe").innerHTML = S.botlar.map(b => `<div class="oge ${b.id === S.secBot ? "secili" : ""}" data-id="${b.id}">
@@ -221,7 +299,6 @@ function botListeCiz() {
 }
 async function botDetayCiz() {
   const b = await api(`/api/bot/${S.secBot}`), c = b.calisma, calisiyor = !!c;
-  const coinEk = {coinler: ` &middot; <select id="coinTanim" class="kucuk"><option value="">Hacme göre doldur...</option>${["top5","top10","top20","top30","top50","top10_alt","top20_alt","top30_alt","top50_alt"].map(t => `<option>${t}</option>`).join("")}</select>`};
   $("#botDetay").innerHTML = `<div class="satirlar ara"><div><h2>${esc(b.ad)} ${c ? rozet(c.durum) : ""}</h2>
       <div class="kucuk mut">Strateji: <a href="#" id="strGit">${esc(b.strateji)}</a> v${b.strateji_surum}
       ${b.strateji_guncel_surum > b.strateji_surum ? `<span class="rozet sari">stratejinin güncel sürümü v${b.strateji_guncel_surum}</span>` : ""}
@@ -230,7 +307,7 @@ async function botDetayCiz() {
     ${c && c.bekleyen.length ? `<div class="uyari">Bot çalışırken kaydedilen <b>${c.bekleyen.length}</b> değişiklik, bot yeniden başlatılınca geçerli olur:
       ${c.bekleyen.map(d => `${esc(d.etiket)} ${esc(fmt(d.eski))} → <b>${esc(fmt(d.yeni))}</b>`).join(" &middot; ")}</div>` : ""}
     <p class="kucuk mut">Bot ayarları onaysız kaydedilir. Sarı nokta: stratejideki değerden farklı (${b.strateji_farki.length} alan).</p>
-    ${kategoriHtml(b.bot_alanlar, "ba", {ek: coinEk, isaretsiz: true})}
+    ${kategoriHtml(b.bot_alanlar, "ba", {isaretsiz: true})}
     ${kategoriHtml(b.alanlar, "bd", {referans: true})}
     <div class="satirlar" style="margin-top:20px"><button class="btn ana" id="botKaydet">Kaydet</button>
       <button class="btn" id="botGuncelle" ${b.strateji_farki.length || b.strateji_guncel_surum > b.strateji_surum ? "" : "disabled"}>Stratejiden güncelle</button>
@@ -246,9 +323,7 @@ async function botDetayCiz() {
   $("#strGit").onclick = e => { e.preventDefault(); S.secStr = b.strateji; sekme("stratejiler"); };
   $("#jsonCikis").value = JSON.stringify(b.json, null, 1); jsonKopyalaBtn($("#jsonKopyala"), $("#jsonCikis"));
   $("#jsonBolum").ontoggle = e => S.jsonAcik = e.target.open;
-  $("#coinTanim").onchange = dene(async e => { const t = e.target.value; if (!t) return; e.target.disabled = true;
-    try { const r = await api(`/api/bot/${b.id}/coin_doldur`, {tanim: t}); $("#ba_coinler").value = r.coinler.join(", "); bildir(`${r.coinler.length} coin dolduruldu, kaydetmeyi unutma`); }
-    finally { e.target.disabled = false; e.target.value = ""; } });
+  coinSecici("ba_coinler", b.id);
   $("#botKaydet").onclick = dene(async () => { const r = await api(`/api/bot/${b.id}/kaydet`, {degerler: formOku(b.alanlar, "bd"), bot_ayar: formOku(b.bot_alanlar, "ba")});
     bildir(r.degisiklikler.length ? `${r.degisiklikler.length} değişiklik kaydedildi${calisiyor ? " (yeniden başlatınca geçerli)" : ""}` : "Değişiklik yok"); await botlarYukle(); });
   $("#botGuncelle").onclick = dene(async () => { if (!confirm(`${b.ad}: stratejiye ait tüm parametreler stratejinin güncel değerleriyle (v${b.strateji_guncel_surum}) değiştirilsin mi? Bot ayarları (coin, bütçe, kaldıraç) değişmez.`)) return;
@@ -330,15 +405,15 @@ async function strDetayCiz() {
   $$("#strDetay [data-surum]").forEach(x => x.onclick = dene(() => onayliStrateji(`${yol}/surume_don`, {surum: +x.dataset.surum}, `${s.ad}: v${x.dataset.surum} değerlerine dönülsün mü?`, stratejilerYukle)));
   $$("#strDetay [data-bot]").forEach(x => x.onclick = e => { e.preventDefault(); S.secBot = +x.dataset.bot; sekme("botlar"); });
   $("#botUret").onclick = () => {
-    const oneri = Array.isArray(s.bot_coin_onerisi) ? s.bot_coin_onerisi.join(", ") : (s.bot_coin_onerisi || "");
     modal(`<h2>${esc(s.ad)} stratejisinden bot üret</h2><p class="mut">Stratejinin güncel değerleri (v${s.surum}) bota kopyalanır. Sonra botta onaysız değiştirebilirsin.</p>
       <div class="alan"><label for="yeniAd">Bot adı</label><input type="text" id="yeniAd" value="${esc(s.ad)}_1" placeholder="küçük harf, rakam, _"></div>
-      <div class="alan" style="margin-top:10px"><label for="yeniCoin">Coinler</label><input type="text" id="yeniCoin" value="${esc(oneri)}" placeholder="top20, top30_alt ya da BTC, ETH, SOL">
-        <div class="ip">top20 gibi bir tanım verilirse liste şimdi hacme göre belirlenir ve bota sabitlenir. Boş bırakılabilir.</div></div>
+      <div class="alan" style="margin-top:10px"><label>Coinler</label><div class="cs" data-cs="yeniCoin"></div><input type="hidden" id="yeniCoin" value="${esc(Array.isArray(s.bot_coin_onerisi) ? s.bot_coin_onerisi.join(",") : "")}">
+        <div class="ip">Tek tek seç ya da hacme göre doldur. ${typeof s.bot_coin_onerisi === "string" ? `Stratejinin önerisi: ${esc(s.bot_coin_onerisi)}.` : ""} Sonra botta değiştirilebilir.</div></div>
       <div class="satirlar" style="margin-top:14px"><button class="btn ana" id="uretEvet">Üret</button><button class="btn" id="uretHayir">Vazgeç</button></div>`);
     $("#uretHayir").onclick = modalKapat;
-    $("#uretEvet").onclick = dene(async () => { const c = $("#yeniCoin").value.trim(), ad = $("#yeniAd").value.trim();
-      const govde = /^top\d+(_alt)?$/i.test(c) ? {ad, coin_tanim: c} : {ad, coinler: c.split(/[,\s]+/).filter(Boolean)};
+    coinSecici("yeniCoin", null, typeof s.bot_coin_onerisi === "string" ? s.bot_coin_onerisi : null);
+    $("#uretEvet").onclick = dene(async () => { const ad = $("#yeniAd").value.trim();
+      const govde = {ad, coinler: $("#yeniCoin").value.split(",").filter(Boolean)};
       $("#uretEvet").disabled = true;
       try { const r = await api(`${yol}/bot_uret`, govde); modalKapat(); bildir(`${ad} üretildi`); S.secBot = r.id; sekme("botlar"); }
       finally { const e = $("#uretEvet"); if (e) e.disabled = false; } });

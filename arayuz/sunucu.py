@@ -137,13 +137,28 @@ def _coin_tanimi_coz(tanim):
         return tanim
     if not tanim:
         return []
-    from core.veri import acik_borsa, top_coinler
+    from core.veri import top_coinler
     try:
-        return top_coinler(acik_borsa(), str(tanim))
+        return top_coinler(str(tanim))
     except ValueError as e:
         raise Hata(str(e))
     except Exception as e:
         raise Hata(f"Coin listesi alinamadi (Binance): {str(e)[:150]}")
+
+
+def coin_secenekleri(yenile=False):
+    """Coin secici icin: demo'da islem gorebilen coinler (gercek hacme gore) + hangi botlarda kullanildiklari."""
+    from core.veri import coin_listesi
+    try:
+        liste = coin_listesi(yenile)
+    except Exception as e:
+        raise Hata(f"Coin listesi alinamadi (Binance): {str(e)[:150]}")
+    aktif = {a["bot_id"] for a in db.aktif_calistirmalar()}
+    kullanan = {}
+    for b in P.botlar():
+        for c in b["bot_ayar"].get("coinler") or []:
+            kullanan.setdefault(c, []).append({"id": b["id"], "ad": b["ad"], "calisiyor": b["id"] in aktif})
+    return {"coinler": liste, "kullanan": kullanan}
 
 
 # ======================= botlar =======================
@@ -443,6 +458,8 @@ class Istek(BaseHTTPRequestHandler):
                                    "durum": r["durum"] if r else None})
             if p == ["hesap"]:
                 return self._json(hesap_durumu())
+            if p == ["coinler"]:
+                return self._json(coin_secenekleri(q("yenile") == "1"))
             if p == ["genel"]:
                 return self._json(genel_durum())
         else:
@@ -503,8 +520,6 @@ class Istek(BaseHTTPRequestHandler):
         if islem == "sil":
             P.bot_sil(b)
             return {"tamam": True}
-        if islem == "coin_doldur":
-            return {"coinler": _coin_tanimi_coz(str(g.get("tanim") or ""))}
         pk = _paket(b["strateji"])
         if islem == "kaydet":                         # bot degisikligi: onay YOK
             return {"tamam": True, "degisiklikler": P.bot_kaydet(b, pk, g.get("degerler"), g.get("bot_ayar"))}
