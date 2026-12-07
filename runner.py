@@ -1,8 +1,11 @@
-"""Bot sistemi - komut satiri. (Tarayici paneli icin: python panel.py)
-  python runner.py                     -> menu
-  python runner.py demo --bot normal   -> botu demo hesapta calistir (ayni anda tek bot)
-  python runner.py rapor               -> son demo kaydindan HTML rapor
-Botlar: botlar/ klasorundeki her .py dosyasi bir bottur. Panelden yapilan ayarlar botlar/ayarlar/<bot>.json'da."""
+"""Bot sistemi - komut satiri. (Tarayici paneli icin: python panel.py; panel motoru kendisi baslatir.)
+  python runner.py motor                      -> motoru on planda calistir (tum botlari bu surec calistirir)
+  python runner.py liste                      -> stratejiler, botlar ve calisanlar
+  python runner.py baslat <bot>               -> botu baslat (motor calismali)
+  python runner.py durdur <bot> [--kapat]     -> botu durdur (--kapat: acik pozisyonlari da kapat)
+  python runner.py rapor <calistirma_id>      -> HTML rapor (sonuclar/rapor_<id>.html)
+Stratejiler stratejiler/ klasorunde; parametre degerleri, botlar ve kayitlar data/sistem.db'de.
+Bot uretmek ve ayarlamak icin panel kullanilir."""
 import argparse
 import os
 import sys
@@ -10,91 +13,93 @@ import sys
 KOK = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, KOK)
 
-from core.parametre import botlari_bul  # noqa: E402
+from core import db  # noqa: E402
+from core import parametre as P  # noqa: E402
 
 
-def _ac(yol):
-    try:
-        if sys.platform.startswith("win") and sys.stdin is not None and sys.stdin.isatty():
-            os.startfile(yol)  # noqa
-    except OSError:
-        pass
+def _bot_bul(ad):
+    r = db.satir("SELECT id FROM botlar WHERE ad=?", ad)
+    if not r:
+        raise SystemExit(f"Bot bulunamadi: {ad}. Botlar: {', '.join(b['ad'] for b in P.botlar()) or '-'}")
+    return r["id"]
 
 
-def _secim(soru, secenekler):
-    while True:
-        s = input(soru).strip().lower()
-        if s in secenekler:
-            return s
-        print("  Gecersiz secim.")
-
-
-def _bot_sec(botlar: dict):
-    adlar = list(botlar)
+def liste():
+    P.stratejileri_bul()
+    print("\nStratejiler:")
+    for r in db.satirlar("SELECT ad, surum FROM stratejiler ORDER BY ad"):
+        print(f"  {r['ad']:<20} v{r['surum']}")
+    aktif = {a["bot_id"]: a for a in db.aktif_calistirmalar()}
     print("\nBotlar:")
-    for i, ad in enumerate(adlar, 1):
-        a = botlar[ad].AYARLAR
-        print(f"  {i}) {ad:<14} {a.zaman_dilimi:>4} | risk %{a.risk_yuzde} | maks {a.maks_pozisyon} pozisyon")
-    s = _secim("Bot sec (numara): ", {str(i) for i in range(1, len(adlar) + 1)})
-    return botlar[adlar[int(s) - 1]]
+    for b in P.botlar():
+        a = aktif.get(b["id"])
+        print(f"  {b['ad']:<20} {b['strateji']} v{b['strateji_surum']:<4} {len(b['bot_ayar'].get('coinler') or []):>3} coin"
+              f"  {a['durum'] + ' (#' + str(a['id']) + ')' if a else ''}")
+    m = db.motor_durumu()
+    print(f"\nMotor: {'calisiyor (pid ' + str(m.get('pid')) + ')' if m['canli'] else 'calismiyor'}")
 
 
-def demo(modul, klasor=None):
-    from core.canli import calistir
-    calistir(modul, klasor)
+def baslat(ad):
+    from arayuz.sunucu import Hata, bot_baslat
+    if not db.motor_durumu()["canli"]:
+        raise SystemExit("Motor calismiyor. Once baska bir terminalde: python runner.py motor (ya da python panel.py)")
+    try:
+        r = bot_baslat(_bot_bul(ad), onay=True)
+    except (Hata, P.Hata) as e:
+        raise SystemExit(str(e))
+    print(f"Baslatma istegi gonderildi (calistirma #{r['calistirma_id']}). Loglar motor ekraninda ve panelde.")
 
 
-def rapor_klasorden(botlar, klasor=None):
-    from core.rapor import html_rapor, klasorden_sonuclar
-    kok = os.path.join(KOK, "sonuclar")
-    if klasor is None:
-        adaylar = sorted([d for d in os.listdir(kok) if d.startswith("demo_")] if os.path.isdir(kok) else [])
-        if not adaylar:
-            print("Demo kaydi bulunamadi.")
-            return
-        print("\nKayitlar:")
-        for i, d in enumerate(adaylar, 1):
-            print(f"  {i}) {d}")
-        s = input("Hangisi (Enter = en son): ").strip()
-        klasor = os.path.join(kok, adaylar[int(s) - 1] if s.isdigit() and 0 < int(s) <= len(adaylar) else adaylar[-1])
-    so = klasorden_sonuclar(klasor, {ad: m.AYARLAR for ad, m in botlar.items()})
-    if not so:
-        print("Bu kayitta rapor edilecek veri yok.")
-        return
-    yol = os.path.join(klasor, "rapor.html")
-    html_rapor(so, yol, f"{os.path.basename(klasor)} raporu")
+def durdur(ad, kapat):
+    from arayuz.sunucu import Hata, calistirma_durdur
+    bid = _bot_bul(ad)
+    a = next((x for x in db.aktif_calistirmalar() if x["bot_id"] == bid), None)
+    if not a:
+        raise SystemExit(f"{ad} calismiyor")
+    try:
+        r = calistirma_durdur(a["id"], "kapat" if kapat else "birak")
+    except Hata as e:
+        raise SystemExit(str(e))
+    print(r.get("not") or "Durdurma istegi gonderildi.")
+
+
+def rapor(cid):
+    from core.rapor import calistirma_raporu
+    try:
+        html = calistirma_raporu(int(cid))
+    except ValueError:
+        raise SystemExit(f"Calistirma bulunamadi: {cid}")
+    os.makedirs(os.path.join(KOK, "sonuclar"), exist_ok=True)
+    yol = os.path.join(KOK, "sonuclar", f"rapor_{cid}.html")
+    with open(yol, "w", encoding="utf-8") as f:
+        f.write(html)
     print(f"HTML rapor: {yol}")
-    _ac(yol)
-
-
-def menu(botlar):
-    print("\n=========== BOT SISTEMI ===========")
-    print("  1) Demo   (demo borsada gercek emir, tek bot)")
-    print("  2) Rapor  (demo kaydindan HTML rapor)")
-    print("  (Ayarlar icin panel: python panel.py)")
-    if _secim("Mod sec: ", {"1", "2"}) == "2":
-        return rapor_klasorden(botlar)
-    return demo(_bot_sec(botlar))
 
 
 def main():
-    botlar = botlari_bul()
-    if not botlar:
-        raise SystemExit("botlar/ klasorunde aktif bot yok.")
-    if len(sys.argv) == 1:
-        return menu(botlar)
     p = argparse.ArgumentParser(description="Bot sistemi")
-    p.add_argument("mod", choices=["demo", "rapor"])
-    p.add_argument("--bot", help="demo: calistirilacak bot (tek bot)")
-    p.add_argument("--klasor", help="kayitlarin yazilacagi / raporlanacak klasor (panel kullanir)")
+    alt = p.add_subparsers(dest="mod", required=True)
+    alt.add_parser("motor", help="motoru on planda calistir")
+    alt.add_parser("liste", help="stratejiler, botlar, calisanlar")
+    b = alt.add_parser("baslat", help="botu baslat")
+    b.add_argument("bot")
+    d = alt.add_parser("durdur", help="botu durdur")
+    d.add_argument("bot")
+    d.add_argument("--kapat", action="store_true", help="acik pozisyonlari da kapat")
+    r = alt.add_parser("rapor", help="calistirma raporu")
+    r.add_argument("calistirma_id")
     a = p.parse_args()
-    if a.mod == "rapor":
-        return rapor_klasorden(botlar, a.klasor)
-    if not a.bot or "," in a.bot:
-        raise SystemExit(f"demo: tek bot ver (--bot ad). Aktif botlar: {', '.join(botlar)}")
-    if a.bot not in botlar:
-        raise SystemExit(f"Bilinmeyen ya da pasif bot: {a.bot}. Aktif: {', '.join(botlar)}")
-    demo(botlar[a.bot], a.klasor)
+    if a.mod == "motor":
+        from core.canli import motor_calistir
+        motor_calistir()
+    elif a.mod == "liste":
+        liste()
+    elif a.mod == "baslat":
+        baslat(a.bot)
+    elif a.mod == "durdur":
+        durdur(a.bot, a.kapat)
+    elif a.mod == "rapor":
+        rapor(a.calistirma_id)
 
 
 if __name__ == "__main__":

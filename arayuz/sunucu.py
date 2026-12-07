@@ -1,17 +1,15 @@
-"""Kontrol paneli sunucusu. Sadece Python standart kutuphanesi (ek paket yok).
-Demo isleri ayri surec olarak runner.py ile calisir; panel kapansa da kayitlar sonuclar/ altinda kalir.
-Ayni anda tek demo isi calisir. Giris tek sifreyle (PANEL_SIFRE)."""
+"""Kontrol paneli sunucusu. Sadece Python standart kutuphanesi (ek paket yok). Giris tek sifreyle (PANEL_SIFRE).
+Veriler SQLite'ta (core/db.py). Botlari panel degil MOTOR calistirir (runner.py motor, ayri surec): panel
+calistirmalar + komutlar tablosuna yazar, motor alir. Panel motoru gerekirse kendisi baslatir; panel kapansa da
+motor ve botlar calismaya devam eder."""
 import hmac
 import json
-import mimetypes
 import os
 import secrets
-import shutil
 import subprocess
 import sys
 import threading
 import time
-from datetime import datetime
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
@@ -19,12 +17,12 @@ from urllib.parse import parse_qs, unquote, urlparse
 KOK = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, KOK)
 
+from core import db  # noqa: E402
 from core import parametre as P  # noqa: E402
-from core.veri import TF_MS  # noqa: E402
+from core.veri import TF_MS, coin  # noqa: E402
 
-SONUC = os.path.join(KOK, "sonuclar")
-KAYIT = os.path.join(SONUC, "_isler.json")
 STATIK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "index.html")
+MOTOR_LOG = os.path.join(KOK, "data", "motor.log")
 OTURUM_SN = 7 * 24 * 3600
 
 
@@ -34,167 +32,60 @@ class Hata(Exception):
         self.kod = kod
 
 
-# ======================= isler =======================
-class Isler:
-    def __init__(self):
-        self.kilit = threading.Lock()
-        self.isler, self.surecler = {}, {}
-        os.makedirs(SONUC, exist_ok=True)
-        if os.path.exists(KAYIT):
-            try:
-                with open(KAYIT, encoding="utf-8") as f:
-                    self.isler = {i["id"]: i for i in json.load(f)}
-            except (OSError, ValueError):
-                self.isler = {}
-        for i in self.isler.values():               # panel yeniden basladi: eski surecler artik bizim degil
-            if i["durum"] in ("calisiyor", "durduruluyor"):
-                i["durum"], i["bitis"] = "kesildi", i.get("bitis") or time.time()
-        self._kaydet()
-
-    def _kaydet(self):
-        tmp = KAYIT + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(sorted(self.isler.values(), key=lambda i: i["baslangic"]), f, ensure_ascii=False, indent=1)
-        os.replace(tmp, KAYIT)
-
-    def liste(self):
-        with self.kilit:
-            out = []
-            for i in sorted(self.isler.values(), key=lambda i: -i["baslangic"]):
-                i = dict(i)
-                i["rapor"] = os.path.exists(os.path.join(KOK, i["klasor"], "rapor.html"))
-                out.append(i)
-            return out
-
-    def baslat(self, bot: str) -> dict:
-        if bot not in P.botlari_bul(yeniden=True):
-            raise Hata("gecersiz ya da pasif bot secimi")
-        with self.kilit:
-            if any(i["durum"] in ("calisiyor", "durduruluyor") for i in self.isler.values()):
-                raise Hata("Zaten calisan bir demo isi var. Ayni anda tek demo botu calisabilir.")
-            from dotenv import dotenv_values
-            env = {**dotenv_values(os.path.join(KOK, ".env")), **os.environ}
-            if not env.get("BINANCE_FUTURES_KEY") or not env.get("BINANCE_FUTURES_SECRET"):
-                raise Hata(".env dosyasinda BINANCE_FUTURES_KEY / BINANCE_FUTURES_SECRET yok")
-            kimlik = secrets.token_hex(3)
-            klasor = os.path.join("sonuclar", f"demo_{datetime.now():%Y%m%d_%H%M%S}_{kimlik}")
-            os.makedirs(os.path.join(KOK, klasor), exist_ok=True)
-            arg = [sys.executable, "-u", os.path.join(KOK, "runner.py"), "demo", "--bot", bot,
-                   "--klasor", os.path.join(KOK, klasor)]
-            log = open(os.path.join(KOK, klasor, "konsol.log"), "ab")
-            env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
-            kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
-            proc = subprocess.Popen(arg, cwd=KOK, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                    env=env, **kw)
-            log.close()
-            is_ = {"id": kimlik, "mod": "demo", "botlar": [bot], "secenek": {}, "durum": "calisiyor",
-                   "baslangic": time.time(), "bitis": None, "klasor": klasor, "pid": proc.pid, "kod": None}
-            self.isler[kimlik], self.surecler[kimlik] = is_, proc
-            self._kaydet()
-        threading.Thread(target=self._izle, args=(kimlik, proc), daemon=True).start()
-        return is_
-
-    def _izle(self, kimlik, proc):
-        kod = proc.wait()
-        with self.kilit:
-            i = self.isler.get(kimlik)
-            if i:
-                i["kod"], i["bitis"] = kod, time.time()
-                i["durum"] = "durduruldu" if i["durum"] == "durduruluyor" else ("bitti" if kod == 0 else "hata")
-                self._kaydet()
-            self.surecler.pop(kimlik, None)
-
-    def durdur(self, kimlik: str, pozisyonlar: str = "birak"):
-        with self.kilit:
-            i, proc = self.isler.get(kimlik), self.surecler.get(kimlik)
-            if not i or not proc or i["durum"] not in ("calisiyor", "durduruluyor"):
-                raise Hata("bu is calismiyor")
-            i["durum"] = "durduruluyor"
-            self._kaydet()
-        with open(os.path.join(KOK, i["klasor"], "KONTROL"), "w", encoding="utf-8") as f:   # duzgun kapanis + rapor
-            f.write("kapat" if pozisyonlar == "kapat" else "birak")
-
-        def zorla():
-            time.sleep(120)
-            if proc.poll() is None:
-                proc.terminate()
-        threading.Thread(target=zorla, daemon=True).start()
-
-    def log(self, kimlik: str, ofset: int):
-        i = self.isler.get(kimlik)
-        if not i:
-            raise Hata("is bulunamadi", 404)
-        yol = os.path.join(KOK, i["klasor"], "konsol.log")
-        metin, yeni = "", ofset
-        if os.path.exists(yol):
-            boy = os.path.getsize(yol)
-            if ofset < 0:                       # ilk acilis: sadece son 200 KB (uzun calisan islerde)
-                ofset = max(0, boy - 200_000)
-            if ofset > boy:
-                ofset = 0
-            with open(yol, "rb") as f:
-                f.seek(ofset)
-                parca = f.read(400_000)
-            yeni = ofset + len(parca)
-            metin = parca.decode("utf-8", errors="replace")
-        return {"metin": metin, "ofset": yeni, "durum": i["durum"],
-                "rapor": os.path.exists(os.path.join(KOK, i["klasor"], "rapor.html"))}
-
-    def sil(self, kimlik: str):
-        with self.kilit:
-            i = self.isler.get(kimlik)
-            if not i:
-                raise Hata("is bulunamadi", 404)
-            if i["durum"] in ("calisiyor", "durduruluyor"):
-                raise Hata("calisan is silinemez, once durdur")
-            yol = os.path.realpath(os.path.join(KOK, i["klasor"]))
-            if yol.startswith(os.path.realpath(SONUC) + os.sep) and os.path.isdir(yol):
-                shutil.rmtree(yol, ignore_errors=True)
-            del self.isler[kimlik]
-            self._kaydet()
+# ======================= motor sureci =======================
+_motor_kilit = threading.Lock()
+_motor_son_baslatma = [0.0]
 
 
-# ======================= yardimcilar =======================
-def bot_bilgileri():
-    out = []
-    for b in P.botlari_bul(hepsi=True, yeniden=True).values():
-        oz = P.ayar_ozeti(b)
-        oz["zaman_dilimi"] = b.AYARLAR.zaman_dilimi
-        out.append(oz)
-    return out
+def motor_baslat() -> bool:
+    """Motor canli degilse ayri surec olarak baslatir. Doner: yeni baslatildi mi."""
+    with _motor_kilit:
+        if db.motor_durumu()["canli"] or time.time() - _motor_son_baslatma[0] < 20:
+            return False
+        os.makedirs(os.path.dirname(MOTOR_LOG), exist_ok=True)
+        log = open(MOTOR_LOG, "ab")
+        env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
+        kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+        subprocess.Popen([sys.executable, "-u", os.path.join(KOK, "runner.py"), "motor"], cwd=KOK, stdout=log,
+                         stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env, **kw)
+        log.close()
+        _motor_son_baslatma[0] = time.time()
+        return True
 
 
-def ayar_kaydet(ad: str, ortak: dict, ozel: dict):
-    paket = P.bot_yukle(ad, yeniden=True, ayar_dosyasi=False)
-    t_ortak, t_ozel, hatalar = P.dogrula(paket, ortak, ozel)
-    if hatalar:
-        raise Hata("; ".join(hatalar))
-    var = paket.modul.AYARLAR
-    eski = P.oku_ayarlar(ad)
-    fark_ortak = {k: v for k, v in t_ortak.items() if v != getattr(var, k)}
-    fark_ozel = {k: v for k, v in t_ozel.items() if v != paket.PARAMETRELER[k].varsayilan}
-    P.yaz_ayarlar(ad, {"aktif": eski["aktif"], "ortak": fark_ortak, "ozel": fark_ozel})
+def _anahtarlar_var() -> bool:
+    from dotenv import dotenv_values
+    env = {**dotenv_values(os.path.join(KOK, ".env")), **os.environ}
+    return bool(env.get("BINANCE_FUTURES_KEY") and env.get("BINANCE_FUTURES_SECRET"))
 
 
+# ======================= demo hesap =======================
 _DEMO = {"ex": None}
 
 
-def demo_durum():
+def _demo_ex():
+    if _DEMO["ex"] is None:
+        from core.canli import demo_borsa
+        ex = demo_borsa()
+        ex.load_markets()
+        _DEMO["ex"] = ex
+    return _DEMO["ex"]
+
+
+def hesap_durumu():
     import ccxt
-    from core.canli import demo_borsa
     try:
-        if _DEMO["ex"] is None:
-            _DEMO["ex"] = demo_borsa()
-            _DEMO["ex"].load_markets()
-        ex = _DEMO["ex"]
+        ex = _demo_ex()
         bal = (ex.fetch_balance().get("USDT") or {})
+        sahip = {c: a["bot_ad"] for a in db.aktif_calistirmalar() for c in a["coinler"]}
         poz = []
         for p in ex.fetch_positions():
             if float(p.get("contracts") or 0) > 0:
-                poz.append({"sembol": p["symbol"].split(":")[0], "yon": (p.get("side") or "").upper(),
-                            "adet": float(p["contracts"]), "giris": float(p.get("entryPrice") or 0),
-                            "kaldirac": p.get("leverage"), "kz": float(p.get("unrealizedPnl") or 0),
-                            "likidasyon": p.get("liquidationPrice")})
+                c = coin(p["symbol"])
+                poz.append({"coin": c, "yon": (p.get("side") or "").upper(), "adet": float(p["contracts"]),
+                            "giris": float(p.get("entryPrice") or 0), "kaldirac": p.get("leverage"),
+                            "kz": float(p.get("unrealizedPnl") or 0), "likidasyon": p.get("liquidationPrice"),
+                            "bot": sahip.get(c)})
         emir = 0
         for prm in ({}, {"trigger": True}):
             try:
@@ -202,7 +93,7 @@ def demo_durum():
             except ccxt.BaseError:
                 pass
         return {"toplam": float(bal.get("total") or 0), "bos": float(bal.get("free") or 0), "pozisyonlar": poz,
-                "emir": emir, "zaman": datetime.now().strftime("%H:%M:%S")}
+                "emir": emir, "zaman": time.strftime("%H:%M:%S")}
     except SystemExit as e:
         return {"hata": str(e)}
     except Exception as e:
@@ -210,31 +101,203 @@ def demo_durum():
         return {"hata": f"Demo hesaba baglanilamadi: {str(e)[:200]}"}
 
 
-def sonuc_listesi():
+# ======================= stratejiler =======================
+def _paket(ad):
+    try:
+        return P.strateji_yukle(ad, yeniden=True)
+    except P.Hata as e:
+        raise Hata(str(e), 404)
+    except Exception as e:
+        raise Hata(f"strateji yuklenemedi: {e}")
+
+
+def strateji_listesi():
+    paketler = P.stratejileri_bul(yeniden=True)
+    sayilar = {r["strateji"]: r["n"] for r in db.satirlar("SELECT strateji, COUNT(*) AS n FROM botlar GROUP BY strateji")}
     out = []
-    if not os.path.isdir(SONUC):
-        return out
-    for d in sorted(os.listdir(SONUC), reverse=True):
-        yol = os.path.join(SONUC, d)
-        if not os.path.isdir(yol) or d.startswith("_"):
-            continue
-        botlar = sorted(x for x in os.listdir(yol) if os.path.isdir(os.path.join(yol, x)))
-        out.append({"ad": d, "tur": d.split("_")[0], "botlar": botlar,
-                    "rapor": os.path.exists(os.path.join(yol, "rapor.html")),
-                    "zaman": datetime.fromtimestamp(os.path.getmtime(yol)).strftime("%Y-%m-%d %H:%M")})
+    for ad, pk in paketler.items():
+        k = P.strateji_kaydi(pk)
+        out.append({"ad": ad, "ozet": pk.aciklama.split("\n")[0], "surum": k["surum"], "guncelleme": k["guncelleme"],
+                    "zaman_dilimi": k["degerler"].get("zaman_dilimi"), "bot_sayisi": sayilar.get(ad, 0)})
     return out
 
 
-def rapor_guncelle(klasor_adi: str):
-    """Calisan ya da biten demo kaydindan rapor.html uret."""
-    from core.rapor import html_rapor, klasorden_sonuclar
-    yol = os.path.realpath(os.path.join(SONUC, klasor_adi))
-    if not yol.startswith(os.path.realpath(SONUC) + os.sep) or not os.path.isdir(yol):
-        raise Hata("klasor bulunamadi", 404)
-    so = klasorden_sonuclar(yol, {ad: b.AYARLAR for ad, b in P.botlari_bul(hepsi=True, yeniden=True).items()})
-    if not so:
-        raise Hata("Bu kayitta henuz rapor edilecek veri yok (kapanan islem ya da bakiye kaydi bekleniyor).")
-    html_rapor(so, os.path.join(yol, "rapor.html"), f"{klasor_adi} raporu")
+def strateji_detay(ad):
+    pk = _paket(ad)
+    k = P.strateji_kaydi(pk)
+    return {"ad": ad, "aciklama": pk.aciklama, "surum": k["surum"], "guncelleme": k["guncelleme"],
+            "alanlar": P.alan_listesi(pk.tanimlar, k["degerler"]), "surumler": P.strateji_surumleri(ad),
+            "botlar": [{"id": b["id"], "ad": b["ad"], "strateji_surum": b["strateji_surum"]}
+                       for b in P.botlar() if b["strateji"] == ad],
+            "bot_coin_onerisi": pk.bot_varsayilan_coinler}
+
+
+def _coin_tanimi_coz(tanim):
+    if isinstance(tanim, list):
+        return tanim
+    if not tanim:
+        return []
+    from core.veri import acik_borsa, top_coinler
+    try:
+        return top_coinler(acik_borsa(), str(tanim))
+    except ValueError as e:
+        raise Hata(str(e))
+    except Exception as e:
+        raise Hata(f"Coin listesi alinamadi (Binance): {str(e)[:150]}")
+
+
+# ======================= botlar =======================
+def _bot(bot_id):
+    try:
+        return P.bot_oku(int(bot_id))
+    except (P.Hata, ValueError):
+        raise Hata("bot bulunamadi", 404)
+
+
+def _aktif_haritasi():
+    return {a["bot_id"]: a for a in db.aktif_calistirmalar()}
+
+
+def bot_listesi():
+    aktif = _aktif_haritasi()
+    surumler = {r["ad"]: r["surum"] for r in db.satirlar("SELECT ad, surum FROM stratejiler")}
+    out = []
+    for b in P.botlar():
+        a = aktif.get(b["id"])
+        out.append({"id": b["id"], "ad": b["ad"], "strateji": b["strateji"], "strateji_surum": b["strateji_surum"],
+                    "strateji_guncel_surum": surumler.get(b["strateji"]),
+                    "zaman_dilimi": b["degerler"].get("zaman_dilimi"),
+                    "coin_sayisi": len(b["bot_ayar"].get("coinler") or []),
+                    "durum": a["durum"] if a else None, "calistirma_id": a["id"] if a else None})
+    return out
+
+
+def calistirma_listesi(bot_id=None, limit=200):
+    kosul, a = ("WHERE c.bot_id=?", (bot_id,)) if bot_id is not None else ("", ())
+    return db.satirlar(f"""SELECT c.id, c.bot_id, c.bot_ad, c.strateji, c.strateji_surum, c.durum, c.baslangic,
+        c.bitis, c.neden, c.coinler, COUNT(i.id) AS islem, COALESCE(SUM(i.net), 0) AS net
+        FROM calistirmalar c LEFT JOIN islemler i ON i.calistirma_id=c.id {kosul}
+        GROUP BY c.id ORDER BY c.id DESC LIMIT ?""", *a, limit)
+
+
+def bot_detay(bot_id):
+    b = _bot(bot_id)
+    pk = _paket(b["strateji"])
+    deg, ba = P.bot_tam(b, pk)
+    sk = P.strateji_kaydi(pk)
+    a = _aktif_haritasi().get(b["id"])
+    calisma = None
+    if a:
+        snap = db.oku_json(db.satir("SELECT ayarlar FROM calistirmalar WHERE id=?", a["id"])["ayarlar"], {})
+        bekleyen = P.farklar(snap.get("strateji_degerleri") or {}, deg, pk.tanimlar) + \
+            P.farklar(snap.get("bot_ayar") or {}, ba, P.BOT_PARAMETRELERI)
+        calisma = {"id": a["id"], "durum": a["durum"], "baslangic": a["baslangic"], "bekleyen": bekleyen}
+    return {"id": b["id"], "ad": b["ad"], "strateji": b["strateji"], "strateji_surum": b["strateji_surum"],
+            "strateji_guncel_surum": sk["surum"], "strateji_aciklama": pk.aciklama,
+            "olusturma": b["olusturma"], "guncelleme": b["guncelleme"],
+            "alanlar": P.alan_listesi(pk.tanimlar, deg, sk["degerler"]),
+            "bot_alanlar": P.alan_listesi(P.BOT_PARAMETRELERI, ba),
+            "strateji_farki": P.farklar(sk["degerler"], deg, pk.tanimlar),
+            "calisma": calisma, "calistirmalar": calistirma_listesi(b["id"], 50),
+            "json": {"bot": b["ad"], "strateji": b["strateji"], "strateji_degerleri": deg, "bot_ayar": ba}}
+
+
+def bot_baslat(bot_id, onay: bool):
+    b = _bot(bot_id)
+    pk = _paket(b["strateji"])
+    deg, ba = P.bot_tam(b, pk)
+    coinler = ba.get("coinler") or []
+    if not coinler:
+        raise Hata("Bota coin atanmamış. Önce coin listesini doldur ve kaydet.")
+    if not _anahtarlar_var():
+        raise Hata(".env dosyasinda BINANCE_FUTURES_KEY / BINANCE_FUTURES_SECRET yok")
+
+    def cakismalar(aktif):
+        out = []
+        for a in aktif:
+            if a["bot_id"] == b["id"]:
+                raise Hata("Bu bot zaten çalışıyor.")
+            ortak = sorted(set(a["coinler"]) & set(coinler))
+            if ortak:
+                out.append(f"'{a['bot_ad']}' botu şu coinlerde çalışıyor: {', '.join(ortak)}")
+        return out
+
+    engel = cakismalar(db.aktif_calistirmalar())
+    if engel:
+        raise Hata("Başlatılamadı. " + " | ".join(engel) + ". Bu coinleri bottan çıkar ya da diğer botu durdur.", 409)
+    if not onay:
+        uyarilar = []
+        aktif = db.aktif_calistirmalar()
+        toplam = ba["baslangic_bakiye"] + sum(
+            float((db.oku_json(db.satir("SELECT ayarlar FROM calistirmalar WHERE id=?", a["id"])["ayarlar"], {})
+                   .get("bot_ayar") or {}).get("baslangic_bakiye") or 0) for a in aktif)
+        h = hesap_durumu()
+        if h.get("hata"):
+            uyarilar.append(f"Hesap bakiyesi kontrol edilemedi: {h['hata']}")
+        elif toplam > h["toplam"]:
+            uyarilar.append(f"Çalışan botların bütçe toplamı ({toplam:,.0f}$) hesap bakiyesini ({h['toplam']:,.0f}$) "
+                            f"aşıyor. Botlar marjin için birbirleriyle yarışabilir.")
+        if not db.motor_durumu()["canli"]:
+            uyarilar.append("Motor şu an çalışmıyor; başlatılacak.")
+        if uyarilar:
+            return {"onay_gerekli": True, "uyarilar": uyarilar}
+    with db.islem() as c:                           # kontrol + kayit tek islemde: iki baslatma yarisamaz
+        engel = cakismalar(db.aktif_calistirmalar(c))
+        if engel:
+            raise Hata("Başlatılamadı. " + " | ".join(engel), 409)
+        snap = {"strateji_degerleri": deg, "bot_ayar": ba}
+        cid = c.execute("INSERT INTO calistirmalar(bot_id, bot_ad, strateji, strateji_surum, ayarlar, coinler, durum, "
+                        "baslangic) VALUES(?,?,?,?,?,?, 'baslatiliyor', ?)",
+                        (b["id"], b["ad"], b["strateji"], b["strateji_surum"], db.j(snap), db.j(coinler),
+                         db.simdi())).lastrowid
+        db.komut_ekle("baslat", cid, c=c)
+    motor_baslat()
+    return {"tamam": True, "calistirma_id": cid}
+
+
+def calistirma_durdur(cid, pozisyonlar):
+    with db.islem() as c:
+        r = c.execute("SELECT durum FROM calistirmalar WHERE id=?", (cid,)).fetchone()
+        if not r or r[0] not in db.AKTIF_DURUMLAR:
+            raise Hata("bu calistirma calismiyor")
+        if not db.motor_durumu()["canli"]:
+            c.execute("UPDATE calistirmalar SET durum='kesildi', bitis=?, neden='motor calismiyordu' WHERE id=?",
+                      (db.simdi(), cid))
+            return {"tamam": True, "not": "Motor çalışmıyordu; kayıt kapatıldı. Açık pozisyon varsa Hesap sekmesinden bak."}
+        c.execute("UPDATE calistirmalar SET durum='durduruluyor' WHERE id=?", (cid,))
+        db.komut_ekle("durdur", cid, {"pozisyonlar": "kapat" if pozisyonlar == "kapat" else "birak"}, c=c)
+    return {"tamam": True}
+
+
+def calistirma_sil(cid):
+    r = db.satir("SELECT durum FROM calistirmalar WHERE id=?", cid)
+    if not r:
+        raise Hata("calistirma bulunamadi", 404)
+    if r["durum"] in db.AKTIF_DURUMLAR:
+        raise Hata("calisan kayit silinemez, once durdur")
+    db.calistir("DELETE FROM loglar WHERE calistirma_id=?", cid)
+    db.calistir("DELETE FROM calistirmalar WHERE id=?", cid)
+
+
+def genel_durum():
+    return {"genel": db.ayar_oku("genel", {}) or {}, "motor": db.motor_durumu(),
+            "hesap_gun": db.ayar_oku("hesap_gun", {}) or {}}
+
+
+def genel_kaydet(g):
+    lim = g.get("hesap_gunluk_zarar_limiti")
+    if lim in (None, ""):
+        lim = None
+    else:
+        try:
+            lim = float(lim)
+        except (TypeError, ValueError):
+            raise Hata("Hesap günlük zarar limiti sayı olmalı")
+        if not 0.1 <= lim <= 100:
+            raise Hata("Hesap günlük zarar limiti 0.1 ile 100 arasında olmalı")
+    d = db.ayar_oku("genel", {}) or {}
+    d["hesap_gunluk_zarar_limiti"] = lim
+    db.ayar_yaz("genel", d)
 
 
 # ======================= HTTP =======================
@@ -246,7 +309,6 @@ class Sunucu(ThreadingHTTPServer):
         self.sifre = sifre
         self.oturumlar = {}
         self.denemeler = {}
-        self.isler = Isler()
 
 
 class Istek(BaseHTTPRequestHandler):
@@ -319,11 +381,13 @@ class Istek(BaseHTTPRequestHandler):
             if yontem == "POST" and self.headers.get("Origin") and \
                     urlparse(self.headers["Origin"]).netloc != self.headers.get("Host"):
                 raise Hata("izin verilmeyen kaynak", 403)
-            if yol.startswith("/dosya/") and yontem == "GET":
-                return self._dosya(yol[len("/dosya/"):])
+            if yontem == "GET" and yol.startswith("/rapor/"):
+                return self._rapor(yol[len("/rapor/"):])
             return self._api(yontem, yol, parse_qs(u.query))
         except Hata as e:
             self._json({"hata": str(e)}, e.kod)
+        except P.Hata as e:
+            self._json({"hata": str(e)}, 400)
         except Exception as e:                     # beklenmeyen hata: paneli dusurme
             self._json({"hata": f"sunucu hatasi: {e}"}, 500)
 
@@ -347,30 +411,40 @@ class Istek(BaseHTTPRequestHandler):
         self._json({"tamam": True}, ek_baslik={
             "Set-Cookie": f"oturum={tok}; HttpOnly; SameSite=Strict; Path=/; Max-Age={OTURUM_SN}{guvenli}"})
 
-    def _dosya(self, goreli):
-        yol = os.path.realpath(os.path.join(SONUC, goreli))
-        if not yol.startswith(os.path.realpath(SONUC) + os.sep) or not os.path.isfile(yol):
-            raise Hata("dosya bulunamadi", 404)
-        tip = mimetypes.guess_type(yol)[0] or "application/octet-stream"
-        if tip.startswith("text/") or tip in ("application/json",):
-            tip += "; charset=utf-8"
-        with open(yol, "rb") as f:
-            self._gonder(200, f.read(), tip)
+    def _rapor(self, kimlik):
+        from core.rapor import calistirma_raporu
+        try:
+            html = calistirma_raporu(int(kimlik))
+        except ValueError:
+            raise Hata("calistirma bulunamadi", 404)
+        self._gonder(200, html.encode("utf-8"), "text/html; charset=utf-8")
 
     def _api(self, yontem, yol, sorgu):
         p = [x for x in yol.split("/") if x][1:]       # /api/... -> parcalar
-        isl = self.server.isler
+        q = lambda k, v=None: (sorgu.get(k) or [v])[0]
         if yontem == "GET":
+            if p == ["ozet"]:
+                return self._json({"kategoriler": P.KATEGORILER, "zaman_dilimleri": list(TF_MS),
+                                   "motor": db.motor_durumu()})
+            if p == ["stratejiler"]:
+                return self._json({"stratejiler": strateji_listesi()})
+            if len(p) == 2 and p[0] == "strateji":
+                return self._json(strateji_detay(p[1]))
             if p == ["botlar"]:
-                return self._json({"botlar": bot_bilgileri(), "zaman_dilimleri": list(TF_MS)})
-            if p == ["isler"]:
-                return self._json({"isler": isl.liste()})
-            if len(p) == 3 and p[0] == "is" and p[2] == "log":
-                return self._json(isl.log(p[1], int((sorgu.get("ofset") or ["0"])[0])))
-            if p == ["sonuclar"]:
-                return self._json({"sonuclar": sonuc_listesi()})
-            if p == ["demo"]:
-                return self._json(demo_durum())
+                return self._json({"botlar": bot_listesi(), "motor": db.motor_durumu()})
+            if len(p) == 2 and p[0] == "bot":
+                return self._json(bot_detay(p[1]))
+            if p == ["calistirmalar"]:
+                return self._json({"calistirmalar": calistirma_listesi()})
+            if len(p) == 3 and p[0] == "calistirma" and p[2] == "log":
+                cid = None if p[1] == "sistem" else int(p[1])
+                r = db.satir("SELECT durum FROM calistirmalar WHERE id=?", cid) if cid else None
+                return self._json({"loglar": db.loglar(cid, int(q("son", 0) or 0)),
+                                   "durum": r["durum"] if r else None})
+            if p == ["hesap"]:
+                return self._json(hesap_durumu())
+            if p == ["genel"]:
+                return self._json(genel_durum())
         else:
             g = self._govde()
             if p == ["cikis"]:
@@ -378,55 +452,96 @@ class Istek(BaseHTTPRequestHandler):
                 if "oturum" in c:
                     self.server.oturumlar.pop(c["oturum"].value, None)
                 return self._json({"tamam": True}, ek_baslik={"Set-Cookie": "oturum=; Max-Age=0; Path=/"})
+            if len(p) == 3 and p[0] == "strateji":
+                return self._json(self._strateji_islem(p[1], p[2], g))
             if len(p) == 3 and p[0] == "bot":
-                ad, islem = p[1], p[2]
-                if ad not in P.bot_adlari():
-                    raise Hata("bot bulunamadi", 404)
-                if islem == "kaydet":
-                    ayar_kaydet(ad, g.get("ortak") or {}, g.get("ozel") or {})
-                elif islem == "sifirla":
-                    d = P.oku_ayarlar(ad)
-                    P.yaz_ayarlar(ad, {"aktif": d["aktif"], "ortak": {}, "ozel": {}})
-                elif islem == "aktif":
-                    d = P.oku_ayarlar(ad)
-                    d["aktif"] = bool(g.get("aktif"))
-                    P.yaz_ayarlar(ad, d)
-                elif islem in ("json_onizle", "json_uygula"):
-                    paket = P.bot_yukle(ad, yeniden=True)
-                    t_ortak, t_ozel, deg, hatalar, uyarilar = P.json_ayristir(paket, g.get("json"))
-                    if islem == "json_onizle" or hatalar:
-                        return self._json({"degisiklikler": deg, "hatalar": hatalar, "uyarilar": uyarilar},
-                                          400 if hatalar and islem == "json_uygula" else 200)
-                    ortak = {**{k: getattr(paket.AYARLAR, k) for k in P.ORTAK_ALANLAR}, **t_ortak}
-                    ayar_kaydet(ad, ortak, {**paket.AYARLAR.p, **t_ozel})
-                    return self._json({"tamam": True, "degisiklikler": deg})
-                elif islem == "kopyala":
-                    try:
-                        P.bot_kopyala(ad, str(g.get("yeni") or "").strip())
-                    except ValueError as e:
-                        raise Hata(str(e))
-                else:
-                    raise Hata("bilinmeyen islem", 404)
+                return self._json(self._bot_islem(p[1], p[2], g))
+            if len(p) == 3 and p[0] == "calistirma":
+                cid = int(p[1])
+                if p[2] == "durdur":
+                    return self._json(calistirma_durdur(cid, g.get("pozisyonlar") or "birak"))
+                if p[2] == "sil":
+                    calistirma_sil(cid)
+                    return self._json({"tamam": True})
+            if p == ["genel", "kaydet"]:
+                genel_kaydet(g)
                 return self._json({"tamam": True})
-            if p == ["calistir"]:
-                return self._json(isl.baslat(str(g.get("bot") or "")))
-            if len(p) == 3 and p[0] == "is" and p[2] == "durdur":
-                isl.durdur(p[1], g.get("pozisyonlar") or "birak")
-                return self._json({"tamam": True})
-            if len(p) == 3 and p[0] == "is" and p[2] == "sil":
-                isl.sil(p[1])
-                return self._json({"tamam": True})
-            if p == ["rapor"]:
-                rapor_guncelle(str(g.get("klasor") or ""))
-                return self._json({"tamam": True})
+            if p == ["motor", "baslat"]:
+                return self._json({"baslatildi": motor_baslat(), "motor": db.motor_durumu()})
         raise Hata("bulunamadi", 404)
+
+    def _strateji_islem(self, ad, islem, g):
+        pk = _paket(ad)
+        onay, aciklama = bool(g.get("onay")), str(g.get("aciklama") or "")[:500]
+        if islem == "kaydet":                         # her degisiklik onay ister (onay=False -> sadece fark listesi)
+            return P.strateji_degistir(pk, g.get("degerler") or {}, onay, aciklama)
+        if islem == "varsayilan":
+            return P.strateji_degistir(pk, pk.kod_varsayilanlari(), onay, aciklama or "Koddaki varsayılanlara dönüldü")
+        if islem == "surume_don":
+            surum = int(g.get("surum") or 0)
+            return P.strateji_degistir(pk, P.strateji_surum_degerleri(ad, surum), onay,
+                                       aciklama or f"v{surum} değerlerine dönüldü")
+        if islem == "bot_uret":
+            ad = str(g.get("ad") or "").strip()
+            P.ad_kontrol(ad)                       # coin listesi icin Binance'e gitmeden once
+            if g.get("coin_tanim"):
+                coinler = _coin_tanimi_coz(str(g["coin_tanim"]))
+            elif g.get("coinler") is not None:
+                coinler = g["coinler"]
+            else:
+                coinler = _coin_tanimi_coz(pk.bot_varsayilan_coinler)
+            bid = P.bot_uret(pk, ad, coinler)
+            return {"tamam": True, "id": bid}
+        raise Hata("bilinmeyen islem", 404)
+
+    def _bot_islem(self, bot_id, islem, g):
+        b = _bot(bot_id)
+        if islem == "baslat":
+            return bot_baslat(b["id"], bool(g.get("onay")))
+        if islem == "kopyala":
+            return {"tamam": True, "id": P.bot_kopyala(b, str(g.get("ad") or "").strip())}
+        if islem == "sil":
+            P.bot_sil(b)
+            return {"tamam": True}
+        if islem == "coin_doldur":
+            return {"coinler": _coin_tanimi_coz(str(g.get("tanim") or ""))}
+        pk = _paket(b["strateji"])
+        if islem == "kaydet":                         # bot degisikligi: onay YOK
+            return {"tamam": True, "degisiklikler": P.bot_kaydet(b, pk, g.get("degerler"), g.get("bot_ayar"))}
+        if islem == "stratejiden_guncelle":
+            sk = P.strateji_kaydi(pk)
+            return {"tamam": True, "degisiklikler": P.bot_kaydet(b, pk, sk["degerler"], strateji_surum=sk["surum"])}
+        if islem == "stratejiye_aktar":               # strateji degisikligi: onay ister
+            deg, _ = P.bot_tam(b, pk)
+            r = P.strateji_degistir(pk, deg, bool(g.get("onay")),
+                                    str(g.get("aciklama") or "")[:500] or f"'{b['ad']}' botundan aktarıldı")
+            if r.get("tamam"):
+                db.calistir("UPDATE botlar SET strateji_surum=? WHERE id=?", r["surum"], b["id"])
+            return r
+        if islem in ("json_onizle", "json_uygula"):
+            deg, ba, hatalar = P.json_ayristir(b, pk, g.get("json"))
+            if not hatalar:
+                mevcut_deg, mevcut_ba = P.bot_tam(b, pk)
+                d1, h1 = P.dogrula(pk.tanimlar, deg, mevcut_deg)
+                d2, h2 = P.dogrula(P.BOT_PARAMETRELERI, ba, mevcut_ba)
+                hatalar = h1 + h2
+            if hatalar or islem == "json_onizle":
+                deg_listesi = [] if hatalar else (P.farklar(mevcut_deg, d1, pk.tanimlar) +
+                                                  P.farklar(mevcut_ba, d2, P.BOT_PARAMETRELERI))
+                if hatalar and islem == "json_uygula":
+                    raise Hata("; ".join(hatalar))
+                return {"degisiklikler": deg_listesi, "hatalar": hatalar}
+            return {"tamam": True, "degisiklikler": P.bot_kaydet(b, pk, deg, ba)}
+        raise Hata("bilinmeyen islem", 404)
 
 
 def calistir(host: str, port: int, sifre: str):
     s = Sunucu((host, port), sifre)
+    if _anahtarlar_var():
+        motor_baslat()
     print(f"Panel calisiyor: http://{'localhost' if host in ('127.0.0.1', '0.0.0.0') else host}:{port}  "
           f"(durdurmak icin Ctrl+C)", flush=True)
     try:
         s.serve_forever()
     except KeyboardInterrupt:
-        print("\nPanel kapatildi. Calisan isler arka planda devam ediyor olabilir.")
+        print("\nPanel kapatildi. Motor ve calisan botlar arka planda devam eder.")

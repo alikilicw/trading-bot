@@ -6,7 +6,7 @@
 <title>Bot Kontrol Paneli</title>
 <style>
 :root{--bg:#f6f7f9;--kart:#fff;--fg:#1b2130;--mut:#667085;--cizgi:#e4e7ec;--ana:#2f6fed;--ana2:#e8efff;
-  --yesil:#16a34a;--kirmizi:#dc2626;--sari:#d97706;--gri:#98a2b3;--kod:#0f172a;--kodfg:#d7e0ee}
+  --yesil:#16a34a;--kirmizi:#dc2626;--sari:#d97706;--kod:#0f172a;--kodfg:#d7e0ee}
 @media(prefers-color-scheme:dark){:root{--bg:#0f1217;--kart:#171b22;--fg:#e6e9ef;--mut:#98a2b3;--cizgi:#262c36;
   --ana:#5b8cff;--ana2:#1b2640;--kod:#0a0d12;--kodfg:#c9d4e5}}
 *{box-sizing:border-box}
@@ -17,55 +17,58 @@ header h1{font-size:16px;margin:0;white-space:nowrap}
 nav{display:flex;gap:2px;overflow-x:auto;flex:1}
 nav button{background:none;border:0;padding:16px 12px;cursor:pointer;color:var(--mut);border-bottom:2px solid transparent;white-space:nowrap}
 nav button.aktif{color:var(--fg);border-bottom-color:var(--ana);font-weight:600}
-main{max-width:1280px;margin:0 auto;padding:20px}
+main{max-width:1320px;margin:0 auto;padding:20px}
 .kart{background:var(--kart);border:1px solid var(--cizgi);border-radius:10px;padding:16px}
 .izgara{display:grid;grid-template-columns:280px 1fr;gap:16px;align-items:start}
-@media(max-width:860px){.izgara{grid-template-columns:1fr}}
+.izgara.genis{grid-template-columns:minmax(380px,520px) 1fr}
+@media(max-width:900px){.izgara,.izgara.genis{grid-template-columns:1fr}}
 .liste{display:flex;flex-direction:column;gap:6px}
 .oge{padding:10px 12px;border:1px solid var(--cizgi);border-radius:8px;background:var(--kart);cursor:pointer}
 .oge:hover{border-color:var(--ana)}.oge.secili{border-color:var(--ana);background:var(--ana2)}
 .oge .ust{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .mut{color:var(--mut)}.kucuk{font-size:12px}
-.rozet{display:inline-block;font-size:11px;padding:1px 7px;border-radius:99px;background:var(--cizgi);color:var(--mut)}
-.rozet.calisiyor{background:#dbeafe;color:#1d4ed8}.rozet.bitti{background:#dcfce7;color:#15803d}
-.rozet.hata{background:#fee2e2;color:#b91c1c}.rozet.durduruldu,.rozet.kesildi{background:#fef3c7;color:#b45309}
-.rozet.durduruluyor{background:#fef3c7;color:#b45309}
-@media(prefers-color-scheme:dark){.rozet.calisiyor{background:#1e3a8a;color:#bfdbfe}.rozet.bitti{background:#14532d;color:#bbf7d0}
- .rozet.hata{background:#7f1d1d;color:#fecaca}.rozet.durduruldu,.rozet.kesildi,.rozet.durduruluyor{background:#78350f;color:#fde68a}}
+.rozet{display:inline-block;font-size:11px;padding:1px 7px;border-radius:99px;background:var(--cizgi);color:var(--mut);white-space:nowrap}
+.rozet.calisiyor,.rozet.canli{background:#dbeafe;color:#1d4ed8}.rozet.durdu{background:#dcfce7;color:#15803d}
+.rozet.hata,.rozet.olu{background:#fee2e2;color:#b91c1c}.rozet.kesildi,.rozet.durduruluyor,.rozet.baslatiliyor,.rozet.sari{background:#fef3c7;color:#b45309}
+@media(prefers-color-scheme:dark){.rozet.calisiyor,.rozet.canli{background:#1e3a8a;color:#bfdbfe}.rozet.durdu{background:#14532d;color:#bbf7d0}
+ .rozet.hata,.rozet.olu{background:#7f1d1d;color:#fecaca}.rozet.kesildi,.rozet.durduruluyor,.rozet.baslatiliyor,.rozet.sari{background:#78350f;color:#fde68a}}
 .btn{text-decoration:none;display:inline-block;color:var(--fg);border:1px solid var(--cizgi);background:var(--kart);padding:7px 14px;border-radius:7px;cursor:pointer}
 .btn:hover{border-color:var(--ana)}.btn.ana{background:var(--ana);border-color:var(--ana);color:#fff}
-.btn.tehlike{color:var(--kirmizi)}.btn:disabled{opacity:.5;cursor:default}
+.btn.tehlike{color:var(--kirmizi)}.btn:disabled{opacity:.5;cursor:default}.btn.kucuk{padding:3px 9px;font-size:12px}
 .satirlar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.ara{justify-content:space-between}
 h2{font-size:18px;margin:0 0 4px}h3{font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--mut);margin:22px 0 10px}
 .form{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px 16px}
 .alan label{display:block;font-weight:600;font-size:13px;margin-bottom:3px}
-.alan input[type=text],.alan input[type=number],.alan input[type=date],.alan select,select.tam,input.tam{width:100%;padding:7px 9px;border:1px solid var(--cizgi);border-radius:7px;background:var(--bg)}
+.alan input[type=text],.alan input[type=number],.alan select,.alan textarea,select.tam,input.tam{width:100%;padding:7px 9px;border:1px solid var(--cizgi);border-radius:7px;background:var(--bg)}
+.alan textarea{min-height:64px;resize:vertical;font:12px/1.4 ui-monospace,Consolas,monospace}
+.alan.tam-satir{grid-column:1/-1}
 .alan .ip{font-size:12px;color:var(--mut);margin-top:3px}
 .alan.farkli label::after{content:" •";color:var(--sari)}
 .anahtar{display:inline-flex;align-items:center;gap:8px;cursor:pointer}
-pre.log{background:var(--kod);color:var(--kodfg);padding:12px;border-radius:8px;height:62vh;overflow:auto;font:12px/1.5 ui-monospace,Consolas,monospace;white-space:pre-wrap;word-break:break-word;margin:0}
-iframe{width:100%;height:78vh;border:1px solid var(--cizgi);border-radius:8px;background:#fff}
+pre.log{background:var(--kod);color:var(--kodfg);padding:12px;border-radius:8px;height:44vh;overflow:auto;font:12px/1.5 ui-monospace,Consolas,monospace;white-space:pre-wrap;word-break:break-word;margin:0}
+iframe{width:100%;height:72vh;border:1px solid var(--cizgi);border-radius:8px;background:#fff}
 table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
-th,td{padding:7px 9px;border-bottom:1px solid var(--cizgi);text-align:left}th{color:var(--mut);font-weight:600;font-size:12px}
+th,td{padding:7px 9px;border-bottom:1px solid var(--cizgi);text-align:left;vertical-align:top}th{color:var(--mut);font-weight:600;font-size:12px}
+tr.secili td{background:var(--ana2)}tr.tik{cursor:pointer}
 .poz{color:var(--yesil)}.neg{color:var(--kirmizi)}
-.secenekler{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}
-.secenek{border:1px solid var(--cizgi);border-radius:9px;padding:12px;cursor:pointer;background:var(--kart)}
-.secenek.secili{border-color:var(--ana);background:var(--ana2)}.secenek b{display:block;margin-bottom:3px}
 .uyari{border-left:3px solid var(--sari);background:var(--ana2);padding:10px 12px;border-radius:6px;margin:12px 0}
+.uyari.kirmizi{border-color:var(--kirmizi)}
 .istat{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px}
 .istat .kart b{display:block;font-size:22px;margin-top:4px}
 #giris{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:var(--bg);z-index:20}
 #giris .kart{width:330px}
 #bildirim{position:fixed;right:16px;bottom:16px;display:flex;flex-direction:column;gap:8px;z-index:30}
-#bildirim div{background:var(--kod);color:#fff;padding:10px 14px;border-radius:8px;max-width:420px;box-shadow:0 4px 14px rgba(0,0,0,.25)}
+#bildirim div{background:var(--kod);color:#fff;padding:10px 14px;border-radius:8px;max-width:460px;box-shadow:0 4px 14px rgba(0,0,0,.25)}
 #bildirim div.hata{background:#b91c1c}
-#modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center;z-index:25}
-#modal .kart{max-width:460px}
+#modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center;z-index:25;padding:16px}
+#modal .kart{max-width:640px;width:100%;max-height:90vh;overflow:auto}
 .bos{color:var(--mut);padding:20px;text-align:center}
 .gizli{display:none!important}
-textarea.json{width:100%;min-height:300px;padding:10px;border:1px solid var(--cizgi);border-radius:8px;background:var(--bg);color:var(--fg);font:12px/1.45 ui-monospace,Consolas,monospace;resize:vertical}
+textarea.json{width:100%;min-height:260px;padding:10px;border:1px solid var(--cizgi);border-radius:8px;background:var(--bg);color:var(--fg);font:12px/1.45 ui-monospace,Consolas,monospace;resize:vertical}
 .ikili{display:grid;grid-template-columns:1fr 1fr;gap:16px}@media(max-width:860px){.ikili{grid-template-columns:1fr}}
-details.json summary{cursor:pointer;color:var(--ana);margin-bottom:10px}
+details summary{cursor:pointer;color:var(--ana);margin-bottom:10px}
+.deg{font-size:12px}.deg b{font-weight:600}
 </style>
 </head>
 <body>
@@ -79,38 +82,29 @@ details.json summary{cursor:pointer;color:var(--ana);margin-bottom:10px}
 <header>
   <h1>Bot Kontrol Paneli</h1>
   <nav id="sekmeler">
-    <button data-s="botlar" class="aktif">Botlar</button><button data-s="calistir">Çalıştır</button>
-    <button data-s="isler">İşler</button><button data-s="sonuclar">Sonuçlar</button>
-    <button data-s="demo">Demo hesap</button>
+    <button data-s="botlar" class="aktif">Botlar</button><button data-s="stratejiler">Stratejiler</button>
+    <button data-s="calistirmalar">Çalıştırmalar</button><button data-s="hesap">Hesap</button>
+    <button data-s="genel">Genel ayarlar</button>
   </nav>
+  <span id="motorRozet" class="rozet" title="Motor durumu">motor ?</span>
   <button class="btn" id="cikisBtn">Çıkış</button>
 </header>
 
 <main>
   <section id="s-botlar">
-    <div class="izgara"><div class="liste" id="botListe"></div><div id="botDetay" class="kart"><div class="bos">Bir bot seç</div></div></div>
+    <div class="izgara"><div><div class="liste" id="botListe"></div></div><div id="botDetay" class="kart"><div class="bos">Bir bot seç ya da Stratejiler sekmesinden bot üret</div></div></div>
   </section>
-
-  <section id="s-calistir" class="gizli"><div class="kart">
-    <h2>Demo başlat</h2>
-    <div class="uyari">Bot demo.binance.com hesabında <b>gerçek emir</b> gönderir (sanal para).
-      Aynı anda tek demo botu çalışabilir. Aynı coinlerde elle işlem yapılırsa karışır.</div>
-    <h3>Bot</h3><div class="secenekler" id="calBotlar"></div>
-    <div style="margin-top:18px"><button class="btn ana" id="calBaslat">Başlat</button></div>
-  </div></section>
-
-  <section id="s-isler" class="gizli">
-    <div class="izgara"><div class="liste" id="isListe"></div><div class="kart" id="isDetay"><div class="bos">Bir iş seç</div></div></div>
+  <section id="s-stratejiler" class="gizli">
+    <div class="izgara"><div class="liste" id="strListe"></div><div id="strDetay" class="kart"><div class="bos">Bir strateji seç</div></div></div>
   </section>
-
-  <section id="s-sonuclar" class="gizli">
-    <div class="izgara"><div class="liste" id="sonucListe"></div><div id="sonucGoster" class="kart"><div class="bos">Bir sonuç seç</div></div></div>
+  <section id="s-calistirmalar" class="gizli">
+    <div class="izgara genis"><div class="kart" id="calListe"></div><div class="kart" id="calDetay"><div class="bos">Bir çalıştırma seç</div></div></div>
   </section>
-
-  <section id="s-demo" class="gizli">
-    <div class="satirlar" style="margin-bottom:12px"><h2 style="margin:0">Demo hesap</h2><button class="btn" id="demoYenile">Yenile</button><span class="mut kucuk" id="demoZaman"></span></div>
-    <div id="demoIcerik"><div class="bos">Yükleniyor...</div></div>
+  <section id="s-hesap" class="gizli">
+    <div class="satirlar" style="margin-bottom:12px"><h2 style="margin:0">Demo hesap</h2><button class="btn" id="hesapYenile">Yenile</button><span class="mut kucuk" id="hesapZaman"></span></div>
+    <div id="hesapIcerik"><div class="bos">Yükleniyor...</div></div>
   </section>
+  <section id="s-genel" class="gizli"><div id="genelIcerik"></div></section>
 </main>
 
 <div id="modal"><div class="kart" id="modalIc"></div></div>
@@ -118,14 +112,14 @@ details.json summary{cursor:pointer;color:var(--ana);margin-bottom:10px}
 
 <script>
 const $ = s => document.querySelector(s);
+const $$ = s => document.querySelectorAll(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const S = {botlar: [], tf: [], isler: [], secBot: null, secIs: null, ofset: 0, sekme: "botlar"};
-const MOD_ADI = m => ({demo: "Demo", backtest: "Backtest", analiz: "Analiz", tarama: "Tarama", paper: "Paper"})[m] || m;
-const DURUM = {calisiyor: "Çalışıyor", durduruluyor: "Durduruluyor", bitti: "Bitti", hata: "Hata", durduruldu: "Durduruldu", kesildi: "Kesildi"};
+const S = {sekme: "botlar", kat: {}, tf: [], botlar: [], secBot: null, secStr: null, secCal: null, logId: null, logSon: 0, jsonAcik: false};
+const DURUM = {baslatiliyor: "Başlatılıyor", calisiyor: "Çalışıyor", durduruluyor: "Durduruluyor", durdu: "Durdu", hata: "Hata", kesildi: "Kesildi"};
+const AKTIF = ["baslatiliyor", "calisiyor", "durduruluyor"];
 
 function bildir(m, hata) { const d = document.createElement("div"); d.textContent = m; if (hata) d.className = "hata";
-  $("#bildirim").appendChild(d); setTimeout(() => d.remove(), hata ? 7000 : 3500); }
-
+  $("#bildirim").appendChild(d); setTimeout(() => d.remove(), hata ? 9000 : 3500); }
 async function api(yol, govde) {
   const r = await fetch(yol, govde === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(govde)});
   const j = await r.json().catch(() => ({hata: "yanıt okunamadı"}));
@@ -134,12 +128,16 @@ async function api(yol, govde) {
   return j;
 }
 const dene = fn => async (...a) => { try { return await fn(...a); } catch (e) { if (e.message !== "Oturum gerekli") bildir(e.message, true); } };
-
 function modal(html) { $("#modalIc").innerHTML = html; $("#modal").style.display = "flex"; }
 function modalKapat() { $("#modal").style.display = "none"; }
 $("#modal").addEventListener("click", e => { if (e.target.id === "modal") modalKapat(); });
+const zaman = ms => ms ? new Date(ms).toLocaleString("tr-TR", {day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit"}) : "-";
+const sure = (a, b) => { const s = Math.max(0, Math.round(((b || Date.now()) - a) / 1000)); return s < 60 ? s + " sn" : s < 3600 ? Math.round(s / 60) + " dk" : s < 172800 ? (s / 3600).toFixed(1) + " sa" : (s / 86400).toFixed(1) + " gün"; };
+const fmt = v => v === null || v === undefined || v === "" ? "boş" : Array.isArray(v) ? (v.join(", ") || "boş") : typeof v === "boolean" ? (v ? "açık" : "kapalı") : String(v);
+const para = (v, d = 2) => Number(v || 0).toLocaleString("tr-TR", {minimumFractionDigits: d, maximumFractionDigits: d});
+const rozet = d => `<span class="rozet ${d}">${DURUM[d] || d}</span>`;
 
-/* ---------------- giris ---------------- */
+/* ---------------- giris / sekmeler ---------------- */
 function girisGoster() { $("#giris").style.display = "flex"; $("#sifre").focus(); }
 $("#girisForm").addEventListener("submit", async e => {
   e.preventDefault(); $("#girisHata").textContent = "";
@@ -147,204 +145,268 @@ $("#girisForm").addEventListener("submit", async e => {
   catch (er) { $("#girisHata").textContent = er.message; }
 });
 $("#cikisBtn").onclick = dene(async () => { await api("/api/cikis", {}); girisGoster(); });
-
-/* ---------------- sekmeler ---------------- */
-document.querySelectorAll("#sekmeler button").forEach(b => b.onclick = () => sekme(b.dataset.s));
+$$("#sekmeler button").forEach(b => b.onclick = () => sekme(b.dataset.s));
 function sekme(ad) {
-  S.sekme = ad;
-  document.querySelectorAll("#sekmeler button").forEach(b => b.classList.toggle("aktif", b.dataset.s === ad));
-  document.querySelectorAll("main > section").forEach(s => s.classList.toggle("gizli", s.id !== "s-" + ad));
-  if (ad === "isler") islerYukle(); if (ad === "sonuclar") sonuclarYukle(); if (ad === "demo") demoYukle();
-  if (ad === "calistir") calCiz();
+  S.sekme = ad; S.logId = null; window.scrollTo(0, 0);
+  $$("#sekmeler button").forEach(b => b.classList.toggle("aktif", b.dataset.s === ad));
+  $$("main > section").forEach(s => s.classList.toggle("gizli", s.id !== "s-" + ad));
+  ({botlar: botlarYukle, stratejiler: stratejilerYukle, calistirmalar: calistirmalarYukle, hesap: hesapYukle, genel: genelYukle})[ad]?.();
+}
+function motorGoster(m) { const r = $("#motorRozet"); if (!m) return;
+  r.className = "rozet " + (m.canli ? "canli" : "olu"); r.textContent = m.canli ? `motor: ${m.bot_sayisi ?? 0} bot` : "motor çalışmıyor"; }
+
+/* ---------------- ortak form ---------------- */
+function alanHtml(f, on, opt = {}) {
+  const id = `${on}_${f.ad}`; let inp;
+  if (f.tip === "bool") inp = `<label class="anahtar"><input type="checkbox" id="${id}" ${f.deger ? "checked" : ""}> açık</label>`;
+  else if (f.secenekler) inp = `<select id="${id}">${f.secenekler.map(s => `<option ${String(s) === String(f.deger) ? "selected" : ""}>${esc(s)}</option>`).join("")}</select>`;
+  else if (f.tip === "liste") inp = `<textarea id="${id}" placeholder="BTC, ETH, SOL">${esc((f.deger || []).join(", "))}</textarea>`;
+  else if (f.tip === "int" || f.tip === "float") inp = `<input type="number" id="${id}" value="${f.deger ?? ""}" step="${f.adim ?? "any"}" ${f.min != null ? `min="${f.min}"` : ""} ${f.max != null ? `max="${f.max}"` : ""} ${f.bos_olabilir ? 'placeholder="boş = kapalı"' : ""}>`;
+  else inp = `<input type="text" id="${id}" value="${esc(f.deger ?? "")}">`;
+  const farkli = opt.isaretsiz ? false : opt.referans ? f.farkli : fmt(f.deger) !== fmt(f.varsayilan);
+  const ref = opt.referans ? `strateji: ${esc(fmt(f.referans))}` : `kod varsayılanı: ${esc(fmt(f.varsayilan))}`;
+  return `<div class="alan ${farkli ? "farkli" : ""} ${f.tip === "liste" ? "tam-satir" : ""}"><label for="${id}" title="${esc(f.ad)}">${esc(f.etiket)}</label>${inp}
+    <div class="ip">${esc(f.aciklama || "")}${f.aciklama ? " &middot; " : ""}${ref}${opt.ek?.[f.ad] || ""}</div></div>`;
+}
+function kategoriHtml(alanlar, on, opt) {
+  const g = {}; alanlar.forEach(f => (g[f.kategori] = g[f.kategori] || []).push(f));
+  return Object.keys(S.kat).filter(k => g[k]).map(k => `<h3>${esc(S.kat[k])}</h3><div class="form">${g[k].map(f => alanHtml(f, on, opt)).join("")}</div>`).join("");
+}
+function formOku(alanlar, on) { const o = {};
+  alanlar.forEach(f => { const e = $(`#${on}_${f.ad}`); if (!e) return; o[f.ad] = f.tip === "bool" ? e.checked : e.value; }); return o; }
+function farkTablosu(d) {
+  return `<table class="deg"><thead><tr><th>Parametre</th><th>Kategori</th><th>Şu an</th><th>Yeni</th></tr></thead><tbody>
+    ${d.map(x => `<tr><td>${esc(x.etiket)} <span class="mut">${esc(x.ad)}</span></td><td>${esc(S.kat[x.kategori] || x.kategori)}</td><td>${esc(fmt(x.eski))}</td><td><b>${esc(fmt(x.yeni))}</b></td></tr>`).join("")}</tbody></table>`;
+}
+/* Strateji degisikligi: once fark listesi (onay:false), sonra kullanici onaylarsa ayni istek onay:true ile. */
+async function onayliStrateji(yol, govde, baslik, sonra) {
+  const r = await api(yol, {...govde, onay: false});
+  if (!r.onay_gerekli) { bildir(r.degisiklikler?.length ? "Kaydedildi" : "Değişecek bir şey yok"); return; }
+  modal(`<h2>${esc(baslik)}</h2>
+    <div class="uyari kirmizi">Bu bir <b>strateji</b> değişikliği: yeni sürüm (v${r.surum + 1}) oluşturulacak. Çalışan botlar etkilenmez;
+      bundan sonra üretilen botlar ve "stratejiden güncelle" bu değerleri kullanır.</div>
+    ${farkTablosu(r.degisiklikler)}
+    <div class="alan" style="margin-top:12px"><label for="onayNot">Açıklama (sürüm geçmişine yazılır)</label><input type="text" id="onayNot" maxlength="500" placeholder="Neden değiştirildi?"></div>
+    <div class="satirlar" style="margin-top:14px"><button class="btn ana" id="onayEvet">Onaylıyorum, ${r.degisiklikler.length} değişikliği kaydet</button><button class="btn" id="onayHayir">Vazgeç</button></div>`);
+  $("#onayHayir").onclick = modalKapat;
+  $("#onayEvet").onclick = dene(async () => { const s = await api(yol, {...govde, onay: true, aciklama: $("#onayNot").value});
+    modalKapat(); bildir(`Strateji v${s.surum} kaydedildi`); await sonra?.(); });
+}
+function jsonKopyalaBtn(btn, ta) { btn.onclick = async () => { try { await navigator.clipboard.writeText(ta.value); } catch (e) { ta.select(); document.execCommand("copy"); } bildir("Kopyalandı"); }; }
+
+/* ---------------- log izleyici ---------------- */
+let logZaman = null;
+function logBaslat(kimlik, el) { clearTimeout(logZaman); S.logId = kimlik; S.logSon = 0; el.textContent = ""; logGetir(el, kimlik); }
+async function logGetir(el, kimlik) {
+  if (S.logId !== kimlik || !document.body.contains(el)) return;
+  try {
+    const j = await api(`/api/calistirma/${kimlik}/log?son=${S.logSon}`);
+    const altta = el.scrollTop + el.clientHeight >= el.scrollHeight - 30;
+    for (const l of j.loglar) { el.textContent += `${new Date(l.zaman).toLocaleTimeString("tr-TR")} [${l.kaynak}] ${l.mesaj}\n`; S.logSon = l.id; }
+    if (altta) el.scrollTop = el.scrollHeight;
+    if (kimlik !== "sistem" && j.durum && !AKTIF.includes(j.durum)) return;
+  } catch (e) { }
+  logZaman = setTimeout(() => logGetir(el, kimlik), 2000);
 }
 
 /* ---------------- botlar ---------------- */
-async function botlarYukle() { const j = await api("/api/botlar"); S.botlar = j.botlar; S.tf = j.zaman_dilimleri;
-  if (!S.secBot || !S.botlar.find(b => b.ad === S.secBot)) S.secBot = S.botlar[0]?.ad; botListeCiz(); botDetayCiz(); }
+async function botlarYukle() { const j = await api("/api/botlar"); S.botlar = j.botlar; motorGoster(j.motor);
+  if (!S.botlar.find(b => b.id === S.secBot)) S.secBot = S.botlar[0]?.id ?? null; botListeCiz(); if (S.secBot) await botDetayCiz(); else $("#botDetay").innerHTML = '<div class="bos">Henüz bot yok. Stratejiler sekmesinden bir stratejiden bot üret.</div>'; }
 function botListeCiz() {
-  $("#botListe").innerHTML = S.botlar.map(b => `<div class="oge ${b.ad === S.secBot ? "secili" : ""}" data-ad="${esc(b.ad)}">
-    <div class="ust"><b>${esc(b.ad)}</b><span class="rozet">${esc(b.zaman_dilimi)}</span></div>
-    <div class="kucuk mut">${b.aktif ? "aktif" : "pasif"}${b.degisti ? " &middot; panelden ayarlı" : ""}</div></div>`).join("")
+  $("#botListe").innerHTML = S.botlar.map(b => `<div class="oge ${b.id === S.secBot ? "secili" : ""}" data-id="${b.id}">
+    <div class="ust"><b>${esc(b.ad)}</b>${b.durum ? rozet(b.durum) : `<span class="rozet">${esc(b.zaman_dilimi)}</span>`}</div>
+    <div class="kucuk mut">${esc(b.strateji)} v${b.strateji_surum}${b.strateji_guncel_surum > b.strateji_surum ? ` <span class="rozet sari">strateji v${b.strateji_guncel_surum}</span>` : ""} &middot; ${b.coin_sayisi} coin</div></div>`).join("")
     || '<div class="bos">Bot yok</div>';
-  document.querySelectorAll("#botListe .oge").forEach(o => o.onclick = () => { S.secBot = o.dataset.ad; botListeCiz(); botDetayCiz(); });
+  $$("#botListe .oge").forEach(o => o.onclick = dene(async () => { S.secBot = +o.dataset.id; botListeCiz(); await botDetayCiz(); }));
 }
-const fmt = v => v === null || v === undefined ? "boş" : Array.isArray(v) ? v.join(",") : typeof v === "boolean" ? (v ? "açık" : "kapalı") : String(v);
-function alanHtml(f, tur) {
-  const id = `f_${tur}_${f.ad}`, farkli = fmt(f.deger) !== fmt(f.varsayilan);
-  const sec = f.secenekler; let inp;
-  if (f.tip === "bool") inp = `<label class="anahtar"><input type="checkbox" id="${id}" ${f.deger ? "checked" : ""}> ${f.deger ? "açık" : "kapalı"}</label>`;
-  else if (sec) inp = `<select id="${id}">${sec.map(s => `<option ${String(s) === String(f.deger) ? "selected" : ""}>${esc(s)}</option>`).join("")}</select>`;
-  else if (["int", "float", "float_bos"].includes(f.tip)) inp = `<input type="number" id="${id}" value="${f.deger ?? ""}" step="${f.adim ?? "any"}" ${f.min != null ? `min="${f.min}"` : ""} ${f.max != null ? `max="${f.max}"` : ""}>`;
-  else inp = `<input type="text" id="${id}" value="${esc(fmt(f.deger))}">`;
-  return `<div class="alan ${farkli ? "farkli" : ""}"><label for="${id}">${esc(f.etiket || f.ad)}</label>${inp}
-    <div class="ip">${esc(f.aciklama || "")}${f.aciklama ? " &middot; " : ""}varsayılan: ${esc(fmt(f.varsayilan))}</div></div>`;
-}
-function botDetayCiz() {
-  const b = S.botlar.find(x => x.ad === S.secBot); if (!b) { $("#botDetay").innerHTML = '<div class="bos">Bot yok</div>'; return; }
-  const gruplar = {}; b.ortak.forEach(f => (gruplar[f.grup] = gruplar[f.grup] || []).push(f));
-  $("#botDetay").innerHTML = `<div class="satirlar" style="justify-content:space-between"><h2>${esc(b.ad)}</h2>
-      <label class="anahtar"><input type="checkbox" id="botAktif" ${b.aktif ? "checked" : ""}> Aktif</label></div>
-    <p class="mut" style="white-space:pre-wrap;margin-top:4px">${esc(b.aciklama)}</p>
-    <p class="kucuk mut">Sarı nokta: varsayılandan farklı. Strateji mantığı botlar/${esc(b.ad)}.py dosyasında.</p>
-    ${b.ozel.length ? `<h3>Bota özel parametreler</h3><div class="form">${b.ozel.map(f => alanHtml(f, "ozel")).join("")}</div>` : ""}
-    ${Object.entries(gruplar).map(([g, fs]) => `<h3>${esc(g)}</h3><div class="form">${fs.map(f => alanHtml(f, "ortak")).join("")}</div>`).join("")}
+async function botDetayCiz() {
+  const b = await api(`/api/bot/${S.secBot}`), c = b.calisma, calisiyor = !!c;
+  const coinEk = {coinler: ` &middot; <select id="coinTanim" class="kucuk"><option value="">Hacme göre doldur...</option>${["top5","top10","top20","top30","top50","top10_alt","top20_alt","top30_alt","top50_alt"].map(t => `<option>${t}</option>`).join("")}</select>`};
+  $("#botDetay").innerHTML = `<div class="satirlar ara"><div><h2>${esc(b.ad)} ${c ? rozet(c.durum) : ""}</h2>
+      <div class="kucuk mut">Strateji: <a href="#" id="strGit">${esc(b.strateji)}</a> v${b.strateji_surum}
+      ${b.strateji_guncel_surum > b.strateji_surum ? `<span class="rozet sari">stratejinin güncel sürümü v${b.strateji_guncel_surum}</span>` : ""}
+      &middot; oluşturma ${zaman(b.olusturma)} &middot; son değişiklik ${zaman(b.guncelleme)}</div></div>
+      <div class="satirlar">${calisiyor ? `<button class="btn tehlike" id="botDur" ${c.durum === "durduruluyor" ? "disabled" : ""}>Durdur</button>` : `<button class="btn ana" id="botBaslat">Başlat</button>`}</div></div>
+    ${c && c.bekleyen.length ? `<div class="uyari">Bot çalışırken kaydedilen <b>${c.bekleyen.length}</b> değişiklik, bot yeniden başlatılınca geçerli olur:
+      ${c.bekleyen.map(d => `${esc(d.etiket)} ${esc(fmt(d.eski))} → <b>${esc(fmt(d.yeni))}</b>`).join(" &middot; ")}</div>` : ""}
+    <p class="kucuk mut">Bot ayarları onaysız kaydedilir. Sarı nokta: stratejideki değerden farklı (${b.strateji_farki.length} alan).</p>
+    ${kategoriHtml(b.bot_alanlar, "ba", {ek: coinEk, isaretsiz: true})}
+    ${kategoriHtml(b.alanlar, "bd", {referans: true})}
     <div class="satirlar" style="margin-top:20px"><button class="btn ana" id="botKaydet">Kaydet</button>
-      <button class="btn" id="botSifirla">Varsayılana dön</button><button class="btn" id="botKopyala">Kopyala...</button></div>
-    <h3>JSON</h3><details class="json" id="jsonBolum" ${S.jsonAcik ? "open" : ""}><summary>Ayarları JSON olarak dışa / içe aktar</summary>
-      <div class="ikili">
-        <div><div class="satirlar" style="justify-content:space-between;margin-bottom:6px"><b>Şu anki ayarlar</b>
-          <button class="btn" id="jsonKopyala">Kopyala</button></div><textarea class="json" id="jsonCikis" readonly></textarea></div>
-        <div><div class="satirlar" style="justify-content:space-between;margin-bottom:6px"><b>JSON yapıştır</b>
-          <button class="btn ana" id="jsonOnizle">Önizle</button></div>
-          <textarea class="json" id="jsonGiris" placeholder='Tamamı ya da sadece değişecek alanlar, örnek:\n{"ozel": {"rsi_long_alt": 55}, "ortak": {"risk_yuzde": 1}}\nya da düz: {"rsi_long_alt": 55, "risk_yuzde": 1}'></textarea>
-          <div id="jsonSonuc"></div></div>
-      </div></details>`;
-  const ayarJson = {bot: b.ad, ortak: Object.fromEntries(b.ortak.map(f => [f.ad, f.deger])), ozel: Object.fromEntries(b.ozel.map(f => [f.ad, f.deger]))};
-  $("#jsonCikis").value = JSON.stringify(ayarJson, null, 1);
+      <button class="btn" id="botGuncelle" ${b.strateji_farki.length || b.strateji_guncel_surum > b.strateji_surum ? "" : "disabled"}>Stratejiden güncelle</button>
+      <button class="btn" id="botAktar" ${b.strateji_farki.length ? "" : "disabled"}>Stratejiye aktar...</button>
+      <button class="btn" id="botKopyala">Kopyala...</button><button class="btn tehlike" id="botSil" ${calisiyor ? "disabled" : ""}>Sil</button></div>
+    <h3>JSON</h3><details id="jsonBolum" ${S.jsonAcik ? "open" : ""}><summary>Ayarları JSON olarak dışa / içe aktar</summary>
+      <div class="ikili"><div><div class="satirlar ara" style="margin-bottom:6px"><b>Şu anki ayarlar</b><button class="btn kucuk" id="jsonKopyala">Kopyala</button></div>
+        <textarea class="json" id="jsonCikis" readonly></textarea></div>
+      <div><div class="satirlar ara" style="margin-bottom:6px"><b>JSON yapıştır</b><button class="btn ana kucuk" id="jsonOnizle">Önizle</button></div>
+        <textarea class="json" id="jsonGiris" placeholder='Tamamı ya da sadece değişecek alanlar:\n{"risk_yuzde": 1, "ema_n": 30, "coinler": ["BTC","ETH"]}'></textarea><div id="jsonSonuc"></div></div></div></details>
+    <h3>Çalıştırmalar</h3>${calTablo(b.calistirmalar, true)}
+    <div id="botLogKutu" class="${b.calistirmalar.length ? "" : "gizli"}"><h3 id="botLogBaslik">Log</h3><pre class="log" id="botLog"></pre></div>`;
+  $("#strGit").onclick = e => { e.preventDefault(); S.secStr = b.strateji; sekme("stratejiler"); };
+  $("#jsonCikis").value = JSON.stringify(b.json, null, 1); jsonKopyalaBtn($("#jsonKopyala"), $("#jsonCikis"));
   $("#jsonBolum").ontoggle = e => S.jsonAcik = e.target.open;
-  $("#jsonKopyala").onclick = async () => { const t = $("#jsonCikis");
-    try { await navigator.clipboard.writeText(t.value); } catch (e) { t.select(); document.execCommand("copy"); }
-    bildir("JSON kopyalandı"); };
+  $("#coinTanim").onchange = dene(async e => { const t = e.target.value; if (!t) return; e.target.disabled = true;
+    try { const r = await api(`/api/bot/${b.id}/coin_doldur`, {tanim: t}); $("#ba_coinler").value = r.coinler.join(", "); bildir(`${r.coinler.length} coin dolduruldu, kaydetmeyi unutma`); }
+    finally { e.target.disabled = false; e.target.value = ""; } });
+  $("#botKaydet").onclick = dene(async () => { const r = await api(`/api/bot/${b.id}/kaydet`, {degerler: formOku(b.alanlar, "bd"), bot_ayar: formOku(b.bot_alanlar, "ba")});
+    bildir(r.degisiklikler.length ? `${r.degisiklikler.length} değişiklik kaydedildi${calisiyor ? " (yeniden başlatınca geçerli)" : ""}` : "Değişiklik yok"); await botlarYukle(); });
+  $("#botGuncelle").onclick = dene(async () => { if (!confirm(`${b.ad}: stratejiye ait tüm parametreler stratejinin güncel değerleriyle (v${b.strateji_guncel_surum}) değiştirilsin mi? Bot ayarları (coin, bütçe, kaldıraç) değişmez.`)) return;
+    const r = await api(`/api/bot/${b.id}/stratejiden_guncelle`, {}); bildir(`${r.degisiklikler.length} parametre güncellendi`); await botlarYukle(); });
+  $("#botAktar").onclick = dene(() => onayliStrateji(`/api/bot/${b.id}/stratejiye_aktar`, {}, `'${b.ad}' ayarları '${b.strateji}' stratejisine aktarılsın mı?`, botlarYukle));
+  $("#botKopyala").onclick = dene(async () => { const ad = prompt("Yeni botun adı (küçük harf, rakam, _):", b.ad + "_2"); if (!ad) return;
+    const r = await api(`/api/bot/${b.id}/kopyala`, {ad}); S.secBot = r.id; bildir(`${ad} oluşturuldu (coin listesi de kopyalandı; aynı anda ikisi çalışamaz)`); await botlarYukle(); });
+  $("#botSil").onclick = dene(async () => { if (!confirm(`${b.ad} silinsin mi? Geçmiş çalıştırmalar ve raporlar kalır.`)) return;
+    await api(`/api/bot/${b.id}/sil`, {}); S.secBot = null; bildir("Silindi"); await botlarYukle(); });
+  if ($("#botBaslat")) $("#botBaslat").onclick = dene(() => botBaslat(b));
+  if ($("#botDur")) $("#botDur").onclick = () => durdurSor(c.id, botlarYukle);
   $("#jsonOnizle").onclick = dene(async () => {
     const metin = $("#jsonGiris").value.trim(); if (!metin) throw new Error("Önce JSON yapıştır");
-    const r = await api(`/api/bot/${b.ad}/json_onizle`, {json: metin});
-    const goster = v => esc(fmt(v));
-    let h = r.uyarilar.map(u => `<div class="uyari">${esc(u)}</div>`).join("");
-    if (r.hatalar.length) h += `<div class="uyari" style="border-color:var(--kirmizi)"><b>Hatalar:</b><br>${r.hatalar.map(esc).join("<br>")}</div>`;
-    else if (!r.degisiklikler.length) h += '<p class="mut">Bu JSON mevcut ayarlarla aynı, değişecek bir şey yok.</p>';
-    else h += `<table style="margin-top:10px"><thead><tr><th>Alan</th><th>Şu an</th><th>Yeni</th></tr></thead><tbody>
-      ${r.degisiklikler.map(d => `<tr><td>${esc(d.alan)}${d.tur === "ozel" ? "" : ' <span class="mut kucuk">(ortak)</span>'}</td><td>${goster(d.eski)}</td><td><b>${goster(d.yeni)}</b></td></tr>`).join("")}
-      </tbody></table><div style="margin-top:10px"><button class="btn ana" id="jsonUygula">${r.degisiklikler.length} değişikliği uygula ve kaydet</button></div>`;
+    const r = await api(`/api/bot/${b.id}/json_onizle`, {json: metin}); let h = "";
+    if (r.hatalar.length) h = `<div class="uyari kirmizi"><b>Hatalar:</b><br>${r.hatalar.map(esc).join("<br>")}</div>`;
+    else if (!r.degisiklikler.length) h = '<p class="mut">Bu JSON mevcut ayarlarla aynı.</p>';
+    else h = `<div style="margin-top:10px">${farkTablosu(r.degisiklikler)}</div><div style="margin-top:10px"><button class="btn ana" id="jsonUygula">${r.degisiklikler.length} değişikliği uygula</button></div>`;
     $("#jsonSonuc").innerHTML = h;
-    if ($("#jsonUygula")) $("#jsonUygula").onclick = dene(async () => {
-      await api(`/api/bot/${b.ad}/json_uygula`, {json: metin}); bildir(`${r.degisiklikler.length} ayar kaydedildi`); S.jsonAcik = true; await botlarYukle(); });
+    if ($("#jsonUygula")) $("#jsonUygula").onclick = dene(async () => { await api(`/api/bot/${b.id}/json_uygula`, {json: metin}); bildir("Uygulandı"); S.jsonAcik = true; await botlarYukle(); });
   });
-  $("#botKaydet").onclick = dene(async () => {
-    const oku = (f, tur) => { const e = $(`#f_${tur}_${f.ad}`); return f.tip === "bool" ? e.checked : e.value; };
-    const ortak = {}, ozel = {}; b.ortak.forEach(f => ortak[f.ad] = oku(f, "ortak")); b.ozel.forEach(f => ozel[f.ad] = oku(f, "ozel"));
-    await api(`/api/bot/${b.ad}/kaydet`, {ortak, ozel}); bildir("Kaydedildi"); await botlarYukle(); });
-  $("#botSifirla").onclick = dene(async () => { if (!confirm(`${b.ad}: panelden yapılan tüm ayarlar silinsin mi?`)) return;
-    await api(`/api/bot/${b.ad}/sifirla`, {}); bildir("Varsayılanlara dönüldü"); await botlarYukle(); });
-  $("#botKopyala").onclick = dene(async () => { const yeni = prompt("Yeni botun adı (küçük harf, rakam, _):", b.ad + "_2"); if (!yeni) return;
-    await api(`/api/bot/${b.ad}/kopyala`, {yeni}); S.secBot = yeni; bildir(`${yeni} oluşturuldu`); await botlarYukle(); });
-  $("#botAktif").onchange = dene(async e => { await api(`/api/bot/${b.ad}/aktif`, {aktif: e.target.checked}); await botlarYukle(); });
+  calTabloBagla("#botDetay", id => { $("#botLogBaslik").textContent = `Log: çalıştırma #${id}`; logBaslat(id, $("#botLog")); });
+  const ilk = c?.id ?? b.calistirmalar[0]?.id; if (ilk) { $("#botLogBaslik").textContent = `Log: çalıştırma #${ilk}`; logBaslat(ilk, $("#botLog")); }
 }
-
-/* ---------------- calistir ---------------- */
-function calCiz() {
-  const aktif = S.botlar.filter(b => b.aktif);
-  const onceki = document.querySelector("#calBotlar input:checked")?.value;
-  $("#calBotlar").innerHTML = aktif.map((b, i) => `<label class="secenek"><input type="radio" name="calBot" value="${esc(b.ad)}"
-     ${b.ad === onceki || (!onceki && i === 0) ? "checked" : ""}> <b style="display:inline">${esc(b.ad)}</b>
-     <div class="kucuk mut">${esc(b.zaman_dilimi)}</div></label>`).join("") || '<div class="bos">Aktif bot yok</div>';
+async function botBaslat(b, onay = false) {
+  const r = await api(`/api/bot/${b.id}/baslat`, {onay});
+  if (r.onay_gerekli) {
+    modal(`<h2>${esc(b.ad)} başlatılsın mı?</h2>${r.uyarilar.map(u => `<div class="uyari">${esc(u)}</div>`).join("")}
+      <p>Bot demo.binance.com hesabında <b>gerçek emir</b> gönderir (sanal para).</p>
+      <div class="satirlar"><button class="btn ana" id="basEvet">Yine de başlat</button><button class="btn" id="basHayir">Vazgeç</button></div>`);
+    $("#basHayir").onclick = modalKapat; $("#basEvet").onclick = dene(async () => { modalKapat(); await botBaslat(b, true); }); return;
+  }
+  bildir("Başlatma isteği motora gönderildi"); await botlarYukle(); setTimeout(dene(botlarYukle), 4000);
 }
-$("#calBaslat").onclick = dene(async () => {
-  const bot = document.querySelector("#calBotlar input:checked")?.value;
-  if (!bot) throw new Error("Bir bot seç");
-  if (!confirm(`${bot} demo hesabında gerçek emirlerle çalışacak. Başlatılsın mı?`)) return;
-  const is = await api("/api/calistir", {bot}); S.secIs = is.id; S.ofset = 0; bildir("Başlatıldı"); sekme("isler");
-});
-
-/* ---------------- isler ---------------- */
-const sure = (a, b) => { const s = Math.max(0, Math.round(((b || Date.now() / 1000) - a))); return s < 60 ? s + " sn" : s < 3600 ? Math.round(s / 60) + " dk" : (s / 3600).toFixed(1) + " sa"; };
-const saat = t => new Date(t * 1000).toLocaleString("tr-TR", {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"});
-async function islerYukle() { const j = await api("/api/isler"); S.isler = j.isler; if (!S.secIs && S.isler[0]) S.secIs = S.isler[0].id; isListeCiz(); isDetayCiz(); }
-function isListeCiz() {
-  $("#isListe").innerHTML = S.isler.map(i => `<div class="oge ${i.id === S.secIs ? "secili" : ""}" data-id="${i.id}">
-    <div class="ust"><b>${MOD_ADI(i.mod)}</b><span class="rozet ${i.durum}">${DURUM[i.durum] || i.durum}</span></div>
-    <div class="kucuk">${esc(i.botlar.join(", "))}</div><div class="kucuk mut">${saat(i.baslangic)} &middot; ${sure(i.baslangic, i.bitis)}</div></div>`).join("")
-    || '<div class="bos">Henüz iş yok</div>';
-  document.querySelectorAll("#isListe .oge").forEach(o => o.onclick = () => { S.secIs = o.dataset.id; S.ofset = 0; isListeCiz(); isDetayCiz(); });
-}
-function isDetayCiz() {
-  const i = S.isler.find(x => x.id === S.secIs); if (!i) { $("#isDetay").innerHTML = '<div class="bos">Bir iş seç</div>'; return; }
-  const calisiyor = ["calisiyor", "durduruluyor"].includes(i.durum), canli = i.mod === "demo";
-  const sec = Object.entries(i.secenek || {}).map(([k, v]) => `${esc(k)}=${esc(v)}`).join(" &middot; ");
-  const klasor = i.klasor.replace(/^sonuclar[\\/]/, "");
-  $("#isDetay").innerHTML = `<div class="satirlar" style="justify-content:space-between">
-      <div><h2>${MOD_ADI(i.mod)}: ${esc(i.botlar.join(", "))} <span class="rozet ${i.durum}" id="isDurum">${DURUM[i.durum]}</span></h2>
-      <div class="kucuk mut">${saat(i.baslangic)} &middot; ${esc(klasor)}${sec ? " &middot; " + sec : ""}</div></div>
-      <div class="satirlar">
-        ${calisiyor ? `<button class="btn tehlike" id="isDur">Durdur</button>` : ""}
-        ${canli ? `<button class="btn" id="isRaporGuncelle">Raporu güncelle</button>` : ""}
-        <a class="btn ${i.rapor ? "" : "gizli"}" id="isRapor" href="/dosya/${encodeURI(klasor)}/rapor.html" target="_blank">Raporu aç</a>
-        ${calisiyor ? "" : `<button class="btn tehlike" id="isSil">Sil</button>`}
-      </div></div>
-    <pre class="log" id="log" style="margin-top:12px"></pre>`;
-  S.ofset = 0; logGetir(true);
-  if ($("#isDur")) $("#isDur").onclick = () => durdurSor(i);
-  if ($("#isSil")) $("#isSil").onclick = dene(async () => { if (!confirm("Bu iş ve sonuç klasörü kalıcı olarak silinsin mi?")) return;
-    await api(`/api/is/${i.id}/sil`, {}); S.secIs = null; bildir("Silindi"); islerYukle(); });
-  if ($("#isRaporGuncelle")) $("#isRaporGuncelle").onclick = dene(async () => { await api("/api/rapor", {klasor});
-    $("#isRapor").classList.remove("gizli"); window.open(`/dosya/${encodeURI(klasor)}/rapor.html`, "_blank"); });
-}
-function durdurSor(i) {
-  modal(`<h2>Durdur</h2><p>Demo botu durduruluyor. Açık pozisyonlar ne olsun?</p><div class="satirlar">
+function durdurSor(cid, sonra) {
+  modal(`<h2>Durdur</h2><p>Bot durduruluyor. Açık pozisyonlar ne olsun?</p><div class="satirlar">
     <button class="btn tehlike" data-p="kapat">Pozisyonları kapat</button><button class="btn ana" data-p="birak">Açık bırak (SL/TP borsada kalır)</button>
     <button class="btn" data-p="">Vazgeç</button></div>`);
-  document.querySelectorAll("#modalIc button").forEach(b => b.onclick = dene(async () => { modalKapat(); if (!b.dataset.p) return;
-    await api(`/api/is/${i.id}/durdur`, {pozisyonlar: b.dataset.p}); bildir("Durdurma isteği gönderildi"); islerYukle(); }));
+  $$("#modalIc button").forEach(x => x.onclick = dene(async () => { modalKapat(); if (!x.dataset.p) return;
+    const r = await api(`/api/calistirma/${cid}/durdur`, {pozisyonlar: x.dataset.p}); bildir(r.not || "Durdurma isteği gönderildi"); await sonra?.(); setTimeout(dene(sonra), 4000); }));
 }
-let logZaman = null;
-async function logGetir(ilk) {
-  clearTimeout(logZaman); const i = S.isler.find(x => x.id === S.secIs); if (!i || S.sekme !== "isler") return;
-  try {
-    const j = await api(`/api/is/${i.id}/log?ofset=${ilk ? -1 : S.ofset}`); const el = $("#log"); if (!el) return;
-    const altta = el.scrollTop + el.clientHeight >= el.scrollHeight - 30;
-    if (ilk) el.textContent = ""; el.textContent += j.metin; S.ofset = j.ofset;
-    if (altta || ilk) el.scrollTop = el.scrollHeight;
-    if (j.durum !== i.durum) { i.durum = j.durum; i.rapor = j.rapor; isListeCiz(); const r = $("#isDurum"); if (r) { r.className = "rozet " + j.durum; r.textContent = DURUM[j.durum]; }
-      if (!["calisiyor", "durduruluyor"].includes(j.durum)) { setTimeout(islerYukle, 300); return; } }
-    if (j.rapor) $("#isRapor")?.classList.remove("gizli");
-  } catch (e) { }
-  if (["calisiyor", "durduruluyor"].includes(i.durum)) logZaman = setTimeout(() => logGetir(false), 2000);
+function calTablo(liste, botIci) {
+  if (!liste.length) return '<div class="bos">Henüz çalıştırma yok</div>';
+  return `<table><thead><tr><th>#</th>${botIci ? "" : "<th>Bot</th>"}<th>Başlangıç</th><th>Süre</th><th>Durum</th><th>İşlem</th><th>Net $</th><th></th></tr></thead><tbody>
+    ${liste.map(c => `<tr class="tik ${c.id === S.secCal ? "secili" : ""}" data-id="${c.id}"><td>${c.id}</td>${botIci ? "" : `<td>${esc(c.bot_ad)}<div class="kucuk mut">${esc(c.strateji)} v${c.strateji_surum}</div></td>`}
+      <td>${zaman(c.baslangic)}</td><td>${sure(c.baslangic, c.bitis)}</td><td>${rozet(c.durum)}${c.neden ? `<div class="kucuk mut">${esc(c.neden)}</div>` : ""}</td>
+      <td>${c.islem}</td><td class="${c.net > 0 ? "poz" : c.net < 0 ? "neg" : ""}">${para(c.net)}</td>
+      <td class="satirlar"><a class="btn kucuk" href="/rapor/${c.id}" target="_blank">Rapor</a>${AKTIF.includes(c.durum) ? "" : `<button class="btn kucuk tehlike" data-sil="${c.id}">Sil</button>`}</td></tr>`).join("")}</tbody></table>`;
 }
-
-/* ---------------- sonuclar ---------------- */
-async function sonuclarYukle() {
-  const j = await api("/api/sonuclar");
-  $("#sonucListe").innerHTML = j.sonuclar.map(s => `<div class="oge" data-ad="${esc(s.ad)}" data-r="${s.rapor ? 1 : 0}">
-    <div class="ust"><b>${esc(s.tur)}</b><span class="kucuk mut">${esc(s.zaman)}</span></div>
-    <div class="kucuk mut">${esc(s.botlar.join(", ") || s.ad)}</div></div>`).join("") || '<div class="bos">Sonuç yok</div>';
-  document.querySelectorAll("#sonucListe .oge").forEach(o => o.onclick = () => {
-    document.querySelectorAll("#sonucListe .oge").forEach(x => x.classList.toggle("secili", x === o));
-    const ad = o.dataset.ad, url = `/dosya/${encodeURI(ad)}/rapor.html`, canli = /^demo_/.test(ad);
-    $("#sonucGoster").innerHTML = `<div class="satirlar" style="justify-content:space-between;margin-bottom:10px"><b>${esc(ad)}</b><div class="satirlar">
-      ${canli ? '<button class="btn" id="sGuncelle">Raporu güncelle</button>' : ""}<a class="btn" href="${url}" target="_blank">Yeni sekmede aç</a></div></div>
-      ${o.dataset.r === "1" ? `<iframe src="${url}"></iframe>` : '<div class="bos">Bu kayıtta rapor yok. Demo kayıtları için "Raporu güncelle".</div>'}`;
-    if ($("#sGuncelle")) $("#sGuncelle").onclick = dene(async () => { await api("/api/rapor", {klasor: ad}); o.dataset.r = "1"; o.click(); });
-  });
+function calTabloBagla(kap, sec) {
+  $$(`${kap} tr.tik`).forEach(tr => tr.onclick = e => { if (e.target.closest("a,button")) return; S.secCal = +tr.dataset.id;
+    $$(`${kap} tr.tik`).forEach(x => x.classList.toggle("secili", x === tr)); sec(S.secCal); });
+  $$(`${kap} [data-sil]`).forEach(x => x.onclick = dene(async () => { if (!confirm(`Çalıştırma #${x.dataset.sil} ve tüm kayıtları (işlemler, bakiye, log) kalıcı olarak silinsin mi?`)) return;
+    await api(`/api/calistirma/${x.dataset.sil}/sil`, {}); bildir("Silindi"); sekme(S.sekme); }));
 }
 
-/* ---------------- demo ---------------- */
-let demoZaman = null;
-async function demoYukle() {
-  clearTimeout(demoZaman); if (S.sekme !== "demo") return;
+/* ---------------- stratejiler ---------------- */
+async function stratejilerYukle() { const j = await api("/api/stratejiler");
+  if (!j.stratejiler.find(s => s.ad === S.secStr)) S.secStr = j.stratejiler[0]?.ad;
+  $("#strListe").innerHTML = j.stratejiler.map(s => `<div class="oge ${s.ad === S.secStr ? "secili" : ""}" data-ad="${esc(s.ad)}">
+    <div class="ust"><b>${esc(s.ad)}</b><span class="rozet">v${s.surum}</span></div>
+    <div class="kucuk mut">${esc(s.zaman_dilimi)} &middot; ${s.bot_sayisi} bot</div><div class="kucuk mut">${esc(s.ozet)}</div></div>`).join("") || '<div class="bos">stratejiler/ klasöründe strateji yok</div>';
+  $$("#strListe .oge").forEach(o => o.onclick = dene(async () => { S.secStr = o.dataset.ad; await stratejilerYukle(); }));
+  if (S.secStr) await strDetayCiz(); }
+async function strDetayCiz() {
+  const s = await api(`/api/strateji/${S.secStr}`), yol = `/api/strateji/${s.ad}`;
+  $("#strDetay").innerHTML = `<div class="satirlar ara"><div><h2>${esc(s.ad)} <span class="rozet">v${s.surum}</span></h2><div class="kucuk mut">son değişiklik ${zaman(s.guncelleme)} &middot; kod: stratejiler/${esc(s.ad)}.py</div></div>
+      <button class="btn ana" id="botUret">Bu stratejiden bot üret...</button></div>
+    <p class="mut" style="white-space:pre-wrap">${esc(s.aciklama)}</p>
+    <div class="uyari">Strateji parametrelerindeki <b>her değişiklik onay ister</b> ve yeni sürüm olarak kaydedilir. Deneme yapmak için bot üretip botta değiştir.</div>
+    ${kategoriHtml(s.alanlar, "sd", {})}
+    <div class="satirlar" style="margin-top:20px"><button class="btn ana" id="strKaydet">Kaydet...</button><button class="btn" id="strVars">Koddaki varsayılanlara dön...</button></div>
+    <h3>Bu stratejiden üretilen botlar</h3>${s.botlar.length ? s.botlar.map(b => `<a href="#" class="btn kucuk" data-bot="${b.id}">${esc(b.ad)} <span class="mut">v${b.strateji_surum}</span></a>`).join(" ") : '<span class="mut">Yok</span>'}
+    <h3>Sürüm geçmişi</h3><table><thead><tr><th>Sürüm</th><th>Zaman</th><th>Açıklama</th><th>Değişiklikler</th><th></th></tr></thead><tbody>
+    ${s.surumler.map(v => `<tr><td>v${v.surum}</td><td>${zaman(v.zaman)}</td><td>${esc(v.aciklama || "")}</td>
+      <td class="deg">${v.degisiklikler.map(d => `${esc(d.etiket)}: ${esc(fmt(d.eski))} → <b>${esc(fmt(d.yeni))}</b>`).join("<br>") || '<span class="mut">-</span>'}</td>
+      <td>${v.surum !== s.surum ? `<button class="btn kucuk" data-surum="${v.surum}">Bu sürüme dön...</button>` : '<span class="rozet canli">güncel</span>'}</td></tr>`).join("")}</tbody></table>`;
+  $("#strKaydet").onclick = dene(() => onayliStrateji(`${yol}/kaydet`, {degerler: formOku(s.alanlar, "sd")}, `${s.ad} stratejisi değiştirilsin mi?`, stratejilerYukle));
+  $("#strVars").onclick = dene(() => onayliStrateji(`${yol}/varsayilan`, {}, `${s.ad}: koddaki varsayılanlara dönülsün mü?`, stratejilerYukle));
+  $$("#strDetay [data-surum]").forEach(x => x.onclick = dene(() => onayliStrateji(`${yol}/surume_don`, {surum: +x.dataset.surum}, `${s.ad}: v${x.dataset.surum} değerlerine dönülsün mü?`, stratejilerYukle)));
+  $$("#strDetay [data-bot]").forEach(x => x.onclick = e => { e.preventDefault(); S.secBot = +x.dataset.bot; sekme("botlar"); });
+  $("#botUret").onclick = () => {
+    const oneri = Array.isArray(s.bot_coin_onerisi) ? s.bot_coin_onerisi.join(", ") : (s.bot_coin_onerisi || "");
+    modal(`<h2>${esc(s.ad)} stratejisinden bot üret</h2><p class="mut">Stratejinin güncel değerleri (v${s.surum}) bota kopyalanır. Sonra botta onaysız değiştirebilirsin.</p>
+      <div class="alan"><label for="yeniAd">Bot adı</label><input type="text" id="yeniAd" value="${esc(s.ad)}_1" placeholder="küçük harf, rakam, _"></div>
+      <div class="alan" style="margin-top:10px"><label for="yeniCoin">Coinler</label><input type="text" id="yeniCoin" value="${esc(oneri)}" placeholder="top20, top30_alt ya da BTC, ETH, SOL">
+        <div class="ip">top20 gibi bir tanım verilirse liste şimdi hacme göre belirlenir ve bota sabitlenir. Boş bırakılabilir.</div></div>
+      <div class="satirlar" style="margin-top:14px"><button class="btn ana" id="uretEvet">Üret</button><button class="btn" id="uretHayir">Vazgeç</button></div>`);
+    $("#uretHayir").onclick = modalKapat;
+    $("#uretEvet").onclick = dene(async () => { const c = $("#yeniCoin").value.trim(), ad = $("#yeniAd").value.trim();
+      const govde = /^top\d+(_alt)?$/i.test(c) ? {ad, coin_tanim: c} : {ad, coinler: c.split(/[,\s]+/).filter(Boolean)};
+      $("#uretEvet").disabled = true;
+      try { const r = await api(`${yol}/bot_uret`, govde); modalKapat(); bildir(`${ad} üretildi`); S.secBot = r.id; sekme("botlar"); }
+      finally { const e = $("#uretEvet"); if (e) e.disabled = false; } });
+  };
+}
+
+/* ---------------- calistirmalar ---------------- */
+async function calistirmalarYukle() { const j = await api("/api/calistirmalar");
+  $("#calListe").innerHTML = `<h2>Tüm çalıştırmalar</h2>${calTablo(j.calistirmalar, false)}`;
+  calTabloBagla("#calListe", calDetay); if (S.secCal && j.calistirmalar.find(c => c.id === S.secCal)) calDetay(S.secCal); }
+function calDetay(id) {
+  $("#calDetay").innerHTML = `<div class="satirlar ara" style="margin-bottom:10px"><b>Çalıştırma #${id}</b><a class="btn kucuk" href="/rapor/${id}" target="_blank">Yeni sekmede aç</a></div>
+    <iframe src="/rapor/${id}"></iframe><h3>Log</h3><pre class="log" id="calLog"></pre>`;
+  logBaslat(id, $("#calLog"));
+}
+
+/* ---------------- hesap ---------------- */
+let hesapZaman = null;
+async function hesapYukle() {
+  clearTimeout(hesapZaman); if (S.sekme !== "hesap") return;
   try {
-    const j = await api("/api/demo"); const f = (v, d = 2) => Number(v).toLocaleString("tr-TR", {minimumFractionDigits: d, maximumFractionDigits: d});
-    if (j.hata) $("#demoIcerik").innerHTML = `<div class="kart"><b class="neg">${esc(j.hata)}</b></div>`;
-    else { $("#demoZaman").textContent = "son güncelleme " + j.zaman;
-      const toplamKz = j.pozisyonlar.reduce((a, p) => a + p.kz, 0);
-      $("#demoIcerik").innerHTML = `<div class="istat"><div class="kart"><span class="mut">Toplam bakiye</span><b>${f(j.toplam)} $</b></div>
-        <div class="kart"><span class="mut">Boş bakiye</span><b>${f(j.bos)} $</b></div>
+    const j = await api("/api/hesap");
+    if (j.hata) $("#hesapIcerik").innerHTML = `<div class="kart"><b class="neg">${esc(j.hata)}</b></div>`;
+    else { $("#hesapZaman").textContent = "son güncelleme " + j.zaman;
+      const kz = j.pozisyonlar.reduce((a, p) => a + p.kz, 0), sahipsiz = j.pozisyonlar.filter(p => !p.bot).length;
+      $("#hesapIcerik").innerHTML = `<div class="istat"><div class="kart"><span class="mut">Toplam bakiye</span><b>${para(j.toplam)} $</b></div>
+        <div class="kart"><span class="mut">Boş bakiye</span><b>${para(j.bos)} $</b></div>
         <div class="kart"><span class="mut">Açık pozisyon</span><b>${j.pozisyonlar.length}</b></div>
-        <div class="kart"><span class="mut">Açık K/Z</span><b class="${toplamKz >= 0 ? "poz" : "neg"}">${f(toplamKz)} $</b></div>
+        <div class="kart"><span class="mut">Açık K/Z</span><b class="${kz >= 0 ? "poz" : "neg"}">${para(kz)} $</b></div>
         <div class="kart"><span class="mut">Bekleyen emir</span><b>${j.emir}</b></div></div>
-        <h3>Pozisyonlar</h3><div class="kart">${j.pozisyonlar.length ? `<table><thead><tr><th>Coin</th><th>Yön</th><th>Adet</th><th>Giriş</th><th>Kaldıraç</th><th>Likidasyon</th><th>K/Z $</th></tr></thead><tbody>
-        ${j.pozisyonlar.map(p => `<tr><td>${esc(p.sembol)}</td><td>${esc(p.yon)}</td><td>${p.adet}</td><td>${p.giris}</td><td>${p.kaldirac ?? "-"}x</td><td>${p.likidasyon ?? "-"}</td>
-          <td class="${p.kz >= 0 ? "poz" : "neg"}">${f(p.kz)}</td></tr>`).join("")}</tbody></table>` : '<div class="bos">Açık pozisyon yok</div>'}</div>`; }
-  } catch (e) { $("#demoIcerik").innerHTML = `<div class="kart neg">${esc(e.message)}</div>`; }
-  demoZaman = setTimeout(demoYukle, 15000);
+        ${sahipsiz ? `<div class="uyari">${sahipsiz} pozisyon çalışan hiçbir bota ait değil (elle açılmış ya da durdurulan bir bottan kalmış). Borsadaki SL/TP emirleri varsa onlar korur.</div>` : ""}
+        <h3>Pozisyonlar</h3><div class="kart">${j.pozisyonlar.length ? `<table><thead><tr><th>Coin</th><th>Bot</th><th>Yön</th><th>Adet</th><th>Giriş</th><th>Kaldıraç</th><th>Likidasyon</th><th>K/Z $</th></tr></thead><tbody>
+        ${j.pozisyonlar.map(p => `<tr><td>${esc(p.coin)}</td><td>${p.bot ? esc(p.bot) : '<span class="rozet sari">sahipsiz</span>'}</td><td>${esc(p.yon)}</td><td>${p.adet}</td><td>${p.giris}</td><td>${p.kaldirac ?? "-"}x</td><td>${p.likidasyon ?? "-"}</td>
+          <td class="${p.kz >= 0 ? "poz" : "neg"}">${para(p.kz)}</td></tr>`).join("")}</tbody></table>` : '<div class="bos">Açık pozisyon yok</div>'}</div>`; }
+  } catch (e) { $("#hesapIcerik").innerHTML = `<div class="kart neg">${esc(e.message)}</div>`; }
+  hesapZaman = setTimeout(hesapYukle, 15000);
 }
-$("#demoYenile").onclick = () => demoYukle();
+$("#hesapYenile").onclick = () => hesapYukle();
+
+/* ---------------- genel ---------------- */
+async function genelYukle() {
+  const j = await api("/api/genel"), m = j.motor, hg = j.hesap_gun || {}; motorGoster(m);
+  const lim = j.genel.hesap_gunluk_zarar_limiti;
+  $("#genelIcerik").innerHTML = `<div class="ikili"><div class="kart"><h2>Hesap geneli risk</h2>
+      <div class="alan" style="margin-top:12px"><label for="gHesapLimit">Hesap günlük zarar limiti %</label>
+        <input type="number" id="gHesapLimit" step="0.5" min="0.1" max="100" value="${lim ?? ""}" placeholder="boş = kapalı">
+        <div class="ip">Hesabın özvarlığı (açık K/Z dahil) UTC gün başına göre bu kadar düşerse o gün <b>hiçbir bot</b> yeni pozisyon açmaz. Açık pozisyonlara dokunulmaz. Kaydedince hemen geçerli.</div></div>
+      <div class="satirlar" style="margin-top:12px"><button class="btn ana" id="gKaydet">Kaydet</button></div>
+      ${hg.gun != null ? `<h3>Bugün (UTC)</h3><table><tbody><tr><td>Gün başı özvarlık</td><td>${para(hg.bas)} $</td></tr><tr><td>Son ölçüm</td><td>${para(hg.son)} $ <span class="mut kucuk">${zaman(hg.zaman)}</span></td></tr>
+        <tr><td>Değişim</td><td class="${hg.son >= hg.bas ? "poz" : "neg"}">${para((hg.son - hg.bas) / hg.bas * 100)} %</td></tr>
+        <tr><td>Kilit</td><td>${hg.kilit ? '<span class="rozet hata">limit doldu, yeni giriş yok</span>' : '<span class="rozet durdu">yok</span>'}</td></tr></tbody></table>
+        <p class="kucuk mut">Ölçüm sadece en az bir bot çalışırken, dakikada bir yapılır.</p>` : ""}</div>
+    <div class="kart"><h2>Motor ${m.canli ? '<span class="rozet canli">çalışıyor</span>' : '<span class="rozet olu">çalışmıyor</span>'}</h2>
+      <p class="mut">Tüm botları tek süreç çalıştırır (runner.py motor). Panel kapansa da çalışmaya devam eder. Bot başlatınca panel motoru gerekirse kendisi açar.</p>
+      <table><tbody><tr><td>PID</td><td>${m.pid ?? "-"}</td></tr><tr><td>Başlangıç</td><td>${zaman(m.baslangic)}</td></tr><tr><td>Son nabız</td><td>${zaman(m.nabiz)}</td></tr><tr><td>Çalışan bot</td><td>${m.bot_sayisi ?? 0}</td></tr></tbody></table>
+      ${m.canli ? "" : '<div class="satirlar" style="margin-top:12px"><button class="btn ana" id="gMotor">Motoru başlat</button></div>'}</div></div>
+    <h3>Sistem logu</h3><pre class="log" id="sistemLog"></pre>`;
+  $("#gKaydet").onclick = dene(async () => { await api("/api/genel/kaydet", {hesap_gunluk_zarar_limiti: $("#gHesapLimit").value}); bildir("Kaydedildi"); genelYukle(); });
+  if ($("#gMotor")) $("#gMotor").onclick = dene(async () => { await api("/api/motor/baslat", {}); bildir("Motor başlatılıyor"); setTimeout(dene(genelYukle), 4000); });
+  logBaslat("sistem", $("#sistemLog"));
+}
 
 /* ---------------- baslangic ---------------- */
-async function yukle() { await dene(botlarYukle)(); setInterval(() => { if (S.sekme === "isler") dene(async () => {
-  const j = await api("/api/isler"); const once = JSON.stringify(S.isler.map(i => [i.id, i.durum]));
-  const secOnce = S.isler.find(i => i.id === S.secIs)?.durum; S.isler = j.isler;
-  if (once !== JSON.stringify(S.isler.map(i => [i.id, i.durum]))) { isListeCiz();
-    if (S.isler.find(i => i.id === S.secIs)?.durum !== secOnce) isDetayCiz(); } })(); }, 4000); }
-(async () => { const j = await fetch("/api/ben").then(r => r.json()).catch(() => ({})); if (j.giris) yukle(); else girisGoster(); })();
+async function yukle() { const o = await api("/api/ozet"); S.kat = o.kategoriler; S.tf = o.zaman_dilimleri; motorGoster(o.motor); sekme(S.sekme);
+  setInterval(dene(async () => { const j = await api("/api/botlar"); motorGoster(j.motor);
+    if (S.sekme !== "botlar") return; const once = JSON.stringify(S.botlar.map(b => [b.id, b.durum]));
+    S.botlar = j.botlar; if (once !== JSON.stringify(S.botlar.map(b => [b.id, b.durum]))) { botListeCiz(); if (S.secBot) await botDetayCiz(); } }), 5000); }
+(async () => { const j = await fetch("/api/ben").then(r => r.json()).catch(() => ({})); if (j.giris) dene(yukle)(); else girisGoster(); })();
 </script>
 </body>
 </html>

@@ -1,7 +1,8 @@
 # Binance Futures bot sistemi
 
-Tek motor, birden fazla bot. Botlar demo.binance.com hesabında gerçek emirlerle (sanal para) çalışır; aynı anda tek bot.
-Fiyatlar ve mumlar websocket'ten gelir. Hepsi tarayıcıdaki kontrol panelinden yönetilir.
+**Stratejiler** sinyal mantığını ve parametrelerini tanımlar; **botlar** stratejilerden üretilir ve demo.binance.com
+hesabında gerçek emirlerle (sanal para) çalışır. Birden fazla bot aynı anda çalışabilir; bir coin aynı anda tek bir
+çalışan bota ait olabilir. Veriler SQLite'ta (`data/sistem.db`). Hepsi tarayıcıdaki kontrol panelinden yönetilir.
 
 ## 1. Bilgisayarında çalıştırma (Windows)
 1. `.env.example` dosyasını `.env` olarak kopyala ve doldur (demo API anahtarları + `PANEL_SIFRE`).
@@ -12,29 +13,35 @@ Fiyatlar ve mumlar websocket'ten gelir. Hepsi tarayıcıdaki kontrol panelinden 
    ```
 3. Tarayıcıda `http://localhost:8080` adresini aç ve şifreyle gir.
 
-Panel olmadan komut satırı da çalışır: `python runner.py` (menü) ya da `python runner.py --help`.
+Panel, botları çalıştıran **motoru** (`python runner.py motor`) ayrı bir süreç olarak kendisi başlatır.
+Panel kapansa da motor ve botlar çalışmaya devam eder. Komut satırı: `python runner.py --help`.
 
 ## 2. Panel
 | Sekme | Ne yapar |
 |---|---|
-| Botlar | Her botun ortak ayarları ve kendine özel parametreleri. Kaydet, varsayılana dön, kopyala, aktif/pasif |
-| Çalıştır | Seçilen botu demo hesapta başlatır. İş arka planda çalışır, tarayıcıyı kapatsan da devam eder |
-| İşler | Çalışan ve biten işler, canlı log, durdur, rapor |
-| Sonuçlar | Demo raporları panelin içinde |
-| Demo hesap | Demo bakiyesi, açık pozisyonlar, bekleyen emirler |
+| Botlar | Botun coinleri, bütçesi, kaldıracı ve stratejiden kopyalanan tüm parametreleri (onaysız değişir). Başlat/durdur, stratejiden güncelle, stratejiye aktar, kopyala, JSON, çalıştırma geçmişi ve log |
+| Stratejiler | Strateji parametreleri kategori kategori. **Her değişiklik onay ister** ve yeni sürüm olur. Sürüm geçmişi, eski sürüme dönüş, bot üretme |
+| Çalıştırmalar | Tüm çalıştırmalar, raporlar ve loglar |
+| Hesap | Demo bakiye, açık pozisyonlar ve hangi bota ait oldukları |
+| Genel ayarlar | Hesap geneli günlük zarar limiti, motor durumu, sistem logu |
 
-Panelden değiştirilen ayarlar `botlar/ayarlar/<bot>.json` dosyasına yazılır; bot dosyasındaki varsayılanların üzerine geçer.
+**Kurallar:**
+- Botta yapılan değişiklik bot çalışırken kaydedilebilir; bot yeniden başlatılınca geçerli olur.
+- Bot başlatılırken coinlerinden biri çalışan başka bir botta varsa başlatılmaz.
+- Her başlatma bir "çalıştırma" kaydıdır; o anki tüm ayarların kopyası saklanır. Rapordaki her işlemin hangi ayarlarla açıldığı bellidir.
 
-## 3. Bot ekleme ve parametreler
-Her bot `botlar/` klasöründe tek bir Python dosyasıdır:
-- `AYARLAR`: ortak ayarlar (risk, stop, TP, zaman dilimi, coinler...)
-- `PARAMETRELER`: bota özel parametreler, panelde otomatik form olarak görünür
+## 3. Strateji ekleme ve parametreler
+Her strateji `stratejiler/` klasöründe tek bir Python dosyasıdır:
+- `VARSAYILANLAR`: motor parametrelerinin (risk, stop, TP, zaman dilimi...) bu stratejideki varsayılanları
+- `BOT_VARSAYILANLARI`: bot üretilirken önerilen coin listesi (`"top20"` gibi) ve kaldıraç
+- `PARAMETRELER`: stratejiye özel parametreler, panelde otomatik form olarak görünür
   ```python
   PARAMETRELER = {"rsi_alt": Param(50, 0, 100, 1, "LONG için RSI alt sınırı")}
   ```
-- `sinyaller(df, ust, ayar)`: giriş kuralı. Bota özel değerler `ayar.p["rsi_alt"]` ile okunur.
+- `sinyaller(df, ust, ayar)`: giriş kuralı. Stratejiye özel değerler `ayar.p["rsi_alt"]` ile okunur.
 
-Yeni bot: panelde bir botu **Kopyala**, sonra dosyadaki `sinyaller` fonksiyonunu değiştir. Ortak motor (`core/`) değişmez.
+Dosyadaki varsayılanlar sadece strateji ilk kez görüldüğünde veritabanına yazılır; sonrasında değerler panelden yönetilir.
+Yeni strateji: mevcut bir dosyayı kopyala, adını değiştir, `sinyaller` fonksiyonunu yaz. Ortak motor (`core/`) değişmez.
 
 ## 4. Sunucuda Docker ile çalıştırma
 **Sunucu konumu:** Binance bazı ülkelerden bağlantıyı engeller (örneğin ABD). Sunucuyu Avrupa'da ya da Asya'da seç.
@@ -55,9 +62,7 @@ Yeni bot: panelde bir botu **Kopyala**, sonra dosyadaki `sinyaller` fonksiyonunu
 Faydalı komutlar: `docker compose logs -f` (log), `docker compose down` (durdur).
 Güncelleme: `git pull` ve ardından `docker compose up -d --build`.
 
-`data/`, `sonuclar/` ve `botlar/` sunucunun diskinde kalır.
-Sabitlenmiş coin listeleri (`data/evren_*.json`) ve panelden kaydedilen ayarlar (`botlar/ayarlar/`) git'e girer.
-Sunucuda panelden yapılan değişiklikleri (ayar, yeni bot) bilgisayarına almak istersen sunucuda commit edip `git pull` ile çekebilirsin.
+`data/` (veritabanı), `sonuclar/` ve `stratejiler/` sunucunun diskinde kalır. Veritabanı git'e girmez; yedeklemek için `data/sistem.db` dosyasını kopyala.
 
 ## 5. Güvenlik (önemli)
 Panel, API anahtarlarınla emir gönderebilir. İnternete açarken:
@@ -68,5 +73,5 @@ Panel, API anahtarlarınla emir gönderebilir. İnternete açarken:
 - API anahtarlarında **çekim (withdraw) yetkisi açma**. Mümkünse anahtarı sunucunun IP'siyle sınırla.
 
 ## Notlar
-- Coin listesi ilk çalıştırmada hacme göre belirlenip `data/evren_<bot>.json`'a sabitlenir. Panelden coin tanımı değişirse yeniden belirlenir.
+- Bot coin listesi sabittir. Paneldeki "Hacme göre doldur" listeyi o anki hacme göre bir kez doldurur.
 - Geçmiş sonuçlar geleceği garanti etmez.

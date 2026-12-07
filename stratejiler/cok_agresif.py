@@ -4,29 +4,29 @@ Giriş: trend + RSI + MACD aynı anda sağlandığında, hacim artışı ve 1 sa
 Çıkış: ATR'ye göre stop, limit TP, trailing ve 4 saatlik zaman stopu."""
 import pandas as pd
 
-from core.motor import BotAyarlari
 from core.parametre import Param
 from core.strateji import hacim_artisi, skor, ust_egim, ust_trend, yeni_gecis
 
-AKTIF = True     # False yaparsan menude ve panelde calistirma listesinde gorunmez
+# Motor parametrelerinin bu stratejideki varsayilanlari (gerisi core/motor.py BotAyarlari'ndan).
+# Gercek degerler veritabaninda; bunlar sadece strateji ilk kez kaydedilirken kullanilir.
+VARSAYILANLAR = {
+    "zaman_dilimi": "5m",
+    "ust_zaman_dilimi": "1h",
+    "risk_yuzde": 2.0,
+    "sl_atr": 2.0, "min_sl_yuzde": 1.0, "maks_sl_yuzde": 3.0,
+    "tp_atr": 4.0, "tp_limit": True,
+    "trail_baslangic_atr": 2.0, "trail_mesafe_atr": 1.5,
+    "maks_pozisyon": 5, "ayni_yon_maks": 3,
+    "gunluk_zarar_limiti": 8.0,
+    "zaman_stopu_mum": 48,           # 4 saat
+    "bekleme_mum": 6,                # 30 dk
+    "funding_esik": None,
+}
 
-AYARLAR = BotAyarlari(
-    zaman_dilimi="5m",
-    ust_zaman_dilimi="1h",
-    coinler="top30_alt",          # hacme gore ilk 30 altcoin (BTC/ETH haric)
-    risk_yuzde=2.0,
-    maks_kaldirac=10,
-    sl_atr=2.0, min_sl_yuzde=1.0, maks_sl_yuzde=3.0,
-    tp_atr=4.0, tp_limit=True,
-    trail_baslangic_atr=2.0, trail_mesafe_atr=1.5,
-    maks_pozisyon=5, ayni_yon_maks=3,
-    gunluk_zarar_limiti=8.0,
-    zaman_stopu_mum=48,           # 4 saat
-    bekleme_mum=6,                # 30 dk
-    funding_esik=None,
-)
+# Bu stratejiden bot uretilirken onerilen bot ayarlari
+BOT_VARSAYILANLARI = {"coinler": "top30_alt", "maks_kaldirac": 10}
 
-# Bota ozel parametreler: panelden degistirilebilir
+# Stratejiye ozel parametreler (kategori: sinyal)
 PARAMETRELER = {
     "ema_n": Param(50, 5, 300, 5, "Trend EMA periyodu (ana mum)"),
     "rsi_n": Param(14, 3, 50, 1, "RSI periyodu"),
@@ -44,7 +44,7 @@ PARAMETRELER = {
 }
 
 
-def sinyaller(df: pd.DataFrame, ust: pd.DataFrame, ayar: BotAyarlari) -> pd.DataFrame:
+def sinyaller(df: pd.DataFrame, ust: pd.DataFrame, ayar) -> pd.DataFrame:
     """Her mum icin long/short sinyali (True/False). Mum kapanisinda bilinen veriyle hesaplanir."""
     p = ayar.p
     _, _, L, S = skor(df, ema_n=p["ema_n"], rsi_n=p["rsi_n"],

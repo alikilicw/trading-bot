@@ -1,7 +1,6 @@
-"""Ortak motor: bot ayarlari, pozisyon boyutu, SL / TP / trailing seviyeleri, bekleme, gunluk zarar limiti,
-islem kaydi. Emirleri canli.py (DemoHesap) gonderir. Bot dosyalari sadece ayarlari ve giris sinyalini belirler."""
-import csv
-import os
+"""Ortak motor: calisma ayarlari, pozisyon boyutu, SL / TP / trailing seviyeleri, bekleme, gunluk zarar limiti,
+islem kaydi. Emirleri canli.py (DemoHesap) gonderir. Strateji dosyalari sadece varsayilanlari ve giris sinyalini belirler.
+Degerler strateji + bot ayarlarindan gelir (core/parametre.py); buradaki varsayilanlar son caredir."""
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -10,19 +9,19 @@ from .veri import GUN_MS, TF_MS, ms_tarih
 
 @dataclass
 class BotAyarlari:
-    # --- zaman ve coinler ---
+    # --- zaman ---
     zaman_dilimi: str = "15m"          # ana mum
     ust_zaman_dilimi: str = "4h"       # trend filtresi icin ust zaman dilimi
-    coinler: object = "top20"          # "top20", "top30_alt" (BTC/ETH haric) veya ["BTC", "ETH"]
-    # --- giris ---
-    min_skor: int = 3                  # 4 sinyalden en az kac tanesi
+    # --- giris kurallari ---
+    maks_pozisyon: int = 3
+    ayni_yon_maks: int = 2
+    bekleme_mum: int = 2               # kapanistan sonra ayni coinde bu kadar mum bekle
     funding_esik: Optional[float] = None   # % (8 saatlik). Ornek 0.05: funding > %0.05 iken LONG, < -%0.05 iken SHORT acma
     # --- risk ---
     risk_yuzde: float = 1.0            # islem basi risk: stop olursa bakiyenin yuzde kaci kaybedilir
-    maks_kaldirac: int = 5             # ust sinir; likidasyon her zaman stoptan en az 2 kat uzakta tutulur
-    maks_pozisyon: int = 3
-    ayni_yon_maks: int = 2
-    gunluk_zarar_limiti: float = 4.0   # % ; dolunca o gun (UTC) yeni pozisyon acilmaz
+    bilesik: bool = False              # False: risk baslangic bakiyesine gore (bakiye dusunce kuculur, buyuyunce artmaz)
+                                       # True : risk guncel bakiyeye gore (kazanc buyudukce pozisyon da buyur)
+    gunluk_zarar_limiti: Optional[float] = 4.0   # % ; dolunca o gun (UTC) yeni pozisyon acilmaz. None = kapali
     # --- cikis ---
     atr_periyot: int = 14
     sl_atr: float = 2.0
@@ -33,15 +32,15 @@ class BotAyarlari:
     trail_baslangic_atr: float = 2.0   # kar bu kadar ATR olunca trailing baslar
     trail_mesafe_atr: float = 1.5      # en iyi fiyattan bu kadar ATR geri gelince kapatir
     zaman_stopu_mum: int = 40          # bu kadar mum sonra hala aciksa kapat
-    bekleme_mum: int = 2               # kapanistan sonra ayni coinde bu kadar mum bekle
-    # --- bakiye ve maliyet ---
-    baslangic_bakiye: float = 1000.0   # botun demo hesaptaki sanal alt bakiyesi
-    bilesik: bool = False              # False: risk baslangic bakiyesine gore (bakiye dusunce kuculur, buyuyunce artmaz)
-                                       # True : risk guncel bakiyeye gore (kazanc buyudukce pozisyon da buyur)
+    # --- maliyet tahmini ---
     komisyon: float = 0.0005           # taker komisyonu (%0.05); pozisyon boyutunda maliyet payi olarak
     kayma: float = 0.0002              # tahmini kayma (%0.02); pozisyon boyutunda maliyet payi olarak
-    ad: str = ""                       # dosya adindan otomatik verilir
-    p: dict = field(default_factory=dict)  # bota ozel parametreler (PARAMETRELER), sinyaller() icinde ayar.p["..."]
+    # --- sadece bot (hesap kullanimi) ---
+    baslangic_bakiye: float = 1000.0   # butce: botun demo hesaptaki sanal alt bakiyesi
+    maks_kaldirac: int = 5             # ust sinir; likidasyon her zaman stoptan en az 2 kat uzakta tutulur
+    margin_modu: str = "isolated"      # isolated | cross
+    ad: str = ""                       # botun adi
+    p: dict = field(default_factory=dict)  # stratejiye ozel parametreler (PARAMETRELER), sinyaller() icinde ayar.p["..."]
 
     @property
     def tf_ms(self) -> int:
@@ -103,15 +102,11 @@ def boyut(ayar: BotAyarlari, bakiye: float, serbest: float, stop_pct: float):
     return notional, kaldirac, risk
 
 
-ISLEM_SUTUNLARI = ["bot", "sembol", "yon", "giris_zamani", "cikis_zamani", "giris", "cikis", "adet", "notional",
-                   "kaldirac", "sl", "tp", "trail_baslangic", "trail_pct", "atr", "neden", "brut_kz", "komisyon",
-                   "funding", "net", "risk", "r", "sure_saat", "rejim", "oynaklik", "donem", "giris_t", "cikis_t"]
-
-
 class HesapTemel:
-    """Ortak kurallar: giris izni, bekleme, gunluk zarar limiti, islem kaydi."""
+    """Ortak kurallar: giris izni, bekleme, gunluk zarar limiti, islem kaydi.
+    kaydet(rec): kapanan islemi kalici kayda yazar (demo: SQLite). olay(tur, veri): loga yazdirmak icin."""
 
-    def __init__(self, ayar: BotAyarlari, kayit_klasoru: Optional[str] = None, olay=None):
+    def __init__(self, ayar: BotAyarlari, kaydet=None, olay=None):
         self.ayar = ayar
         self.pozlar: dict = {}
         self.islemler: list = []
@@ -120,9 +115,8 @@ class HesapTemel:
         self.gun_bas_bakiye = 0.0
         self.gun_net = 0.0
         self.gun_kilit = False
-        self.kilitli_gunler = set()
-        self.kayit_klasoru = kayit_klasoru
-        self.olay = olay                     # olay(tur, veri): konsola yazdirmak icin
+        self.kaydet = kaydet
+        self.olay = olay
 
     @property
     def bakiye(self) -> float:
@@ -156,7 +150,7 @@ class HesapTemel:
         kom = p.giris_komisyon + cikis_kom
         net = brut - kom - p.funding
         rec = {
-            "bot": self.ayar.ad, "sembol": p.sembol, "yon": "LONG" if p.yon == 1 else "SHORT",
+            "sembol": p.sembol, "yon": "LONG" if p.yon == 1 else "SHORT",
             "giris_zamani": ms_tarih(p.giris_t), "cikis_zamani": ms_tarih(t),
             "giris": round(p.giris, 8), "cikis": round(cikis, 8), "adet": p.adet,
             "notional": round(p.adet * p.giris, 2), "kaldirac": p.kaldirac,
@@ -166,26 +160,16 @@ class HesapTemel:
             "net": round(net, 4), "risk": round(p.risk, 4), "r": round(net / p.risk, 3) if p.risk else 0.0,
             "sure_saat": round((t - p.giris_t) / 3_600_000, 2),
             "rejim": p.etiket.get("rejim", ""), "oynaklik": p.etiket.get("oynaklik", ""),
-            "donem": p.etiket.get("donem", ""), "giris_t": int(p.giris_t), "cikis_t": int(t),
+            "giris_t": int(p.giris_t), "cikis_t": int(t),
         }
         self.islemler.append(rec)
         self.son_kapanis[p.sembol] = t
         self.gun_net += net
-        if not self.gun_kilit and self.gun_net <= -self.gun_bas_bakiye * self.ayar.gunluk_zarar_limiti / 100:
+        limit = self.ayar.gunluk_zarar_limiti
+        if limit is not None and not self.gun_kilit and self.gun_net <= -self.gun_bas_bakiye * limit / 100:
             self.gun_kilit = True
-            self.kilitli_gunler.add(self.gun)
             if self.olay:
                 self.olay("LIMIT", {"gun_net": self.gun_net})
-        if self.kayit_klasoru:
-            self._csv_ekle(rec)
+        if self.kaydet:
+            self.kaydet(rec)
         return rec
-
-    def _csv_ekle(self, rec: dict):
-        os.makedirs(self.kayit_klasoru, exist_ok=True)
-        yol = os.path.join(self.kayit_klasoru, "islemler.csv")
-        yeni = not os.path.exists(yol)
-        with open(yol, "a", newline="", encoding="utf-8-sig") as f:
-            w = csv.DictWriter(f, fieldnames=ISLEM_SUTUNLARI, delimiter=";")
-            if yeni:
-                w.writeheader()
-            w.writerow({k: ("" if rec.get(k) is None else rec.get(k)) for k in ISLEM_SUTUNLARI})

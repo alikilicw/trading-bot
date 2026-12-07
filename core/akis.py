@@ -1,4 +1,4 @@
-"""Websocket fiyat ve mum akisi. Arka plandaki bir thread'de asyncio + aiohttp ile calisir (ccxt'nin bagimliligi,
+"""Websocket fiyat ve mum akisi (motorun tum calisan botlari icin tek akis). Arka plandaki bir thread'de asyncio + aiohttp ile calisir (ccxt'nin bagimliligi,
 ek paket yok). Ana dongu (canli.py) senkron kalir; buradan anlik fiyati ve kapanmis mumlari okur.
 
 Adres: wss://fstream.binancefuture.com/stream (2026-12'de denendi) -> demo borsanin KENDI fiyatlari. Emirler
@@ -64,6 +64,18 @@ class Akis:
         with self._kilit:
             d = self._mum.get((sembol, tf))
             return bool(d) and d[-1][0] == kapali - TF_MS[tf]
+
+    def devral(self, eski: "Akis"):
+        """Bot eklenip cikinca akis yeniden kurulur: eski akisin fiyat ve mum bellegini al (REST'e gerek kalmasin)."""
+        with eski._kilit:
+            fiyat = {s: v for s, v in eski._fiyat.items() if s in self.id2s.values()}
+            mum = {k: deque(v, maxlen=MUM_SAKLA) for k, v in eski._mum.items()
+                   if k[0] in self.id2s.values() and k[1] in self.tfler}
+            son = eski.son_mesaj
+        with self._kilit:
+            self._fiyat.update(fiyat)
+            self._mum.update(mum)
+            self.son_mesaj = son
 
     def doldur(self, sembol: str, tf: str, df: pd.DataFrame):
         """REST ile cekilen KAPANMIS mumlari bellege yaz; sonraki mumlar websocket'ten eklenir."""

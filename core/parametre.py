@@ -1,180 +1,217 @@
-"""Bot yukleme ve parametre sistemi.
-- Her bot dosyasi: AYARLAR (ortak ayarlar), PARAMETRELER (bota ozel), sinyaller(df, ust, ayar).
-- Panelden degistirilen degerler botlar/ayarlar/<bot>.json dosyasina yazilir; dosyadaki varsayilanlarin ustune gecer.
-- Bota ozel parametreler sinyaller() icinde ayar.p["ad"] olarak okunur."""
+"""Strateji / bot / parametre modeli.
+
+STRATEJI: stratejiler/<ad>.py (sinyal kodu + parametre tanimlari). Parametre DEGERLERI SQLite'ta (stratejiler tablosu).
+  Her degisiklik ONAY ister ve yeni surum olarak kaydedilir (strateji_surumleri).
+BOT: bir stratejiden uretilen kopya. Stratejinin tum parametreleri kopyalanir, botta serbestce (onaysiz) degisir.
+  Ayrica sadece bota ait ayarlar vardir: coinler, butce, maks. kaldirac, margin modu.
+  Calisan bota yapilan degisiklik yeniden baslatinca gecerli olur.
+
+Parametreler kategorilere ayrilir (KATEGORILER). Motorun parametreleri (MOTOR_PARAMETRELERI) her stratejide vardir;
+strateji dosyasi VARSAYILANLAR ile bunlarin varsayilanini degistirir, PARAMETRELER ile kendi parametrelerini ekler."""
 import importlib
-import json
 import os
 import re
-import shutil
 import sys
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
 from typing import Optional
 
+from . import db
 from .motor import BotAyarlari
 from .veri import KOK, TF_MS
 
-BOT_KLASORU = os.path.join(KOK, "botlar")
-AYAR_KLASORU = os.path.join(BOT_KLASORU, "ayarlar")
+STRATEJI_KLASORU = os.path.join(KOK, "stratejiler")
 AD_KALIBI = re.compile(r"^[a-z][a-z0-9_]{1,30}$")
+COIN_KALIBI = re.compile(r"^[A-Z0-9]{1,20}$")
+
+KATEGORILER = {                       # sira paneldeki siradir
+    "sinyal": "Sinyal",
+    "zaman": "Zaman dilimi",
+    "giris": "Giriş kuralları",
+    "risk": "Risk ve boyut",
+    "cikis": "Çıkış (SL / TP / trailing)",
+    "maliyet": "Maliyet tahmini",
+    "bot": "Bot: hesap kullanımı",
+}
 
 
 @dataclass
 class Param:
-    """Bota ozel bir parametre. Tipi varsayilan degerden anlasilir (int, float, bool, str)."""
+    """Bir parametre. Tip varsayilandan anlasilir (int, float, bool, str); varsayilan None ise `tip` verilmeli.
+    bos_olabilir=True: bos birakilabilir (None = kapali)."""
     varsayilan: object
     min: Optional[float] = None
     max: Optional[float] = None
     adim: Optional[float] = None
     aciklama: str = ""
-    secenekler: Optional[list] = None      # str parametreler icin secim listesi
+    secenekler: Optional[list] = None
+    kategori: str = "sinyal"
+    etiket: str = ""
+    tip_: Optional[str] = None
+    bos_olabilir: bool = False
 
     @property
     def tip(self) -> str:
+        if self.tip_:
+            return self.tip_
         v = self.varsayilan
         return "bool" if isinstance(v, bool) else "int" if isinstance(v, int) else \
-            "float" if isinstance(v, float) else "str"
+            "float" if isinstance(v, float) else "liste" if isinstance(v, list) else "str"
 
 
-# Panelde gosterilen ortak ayarlar: (grup, etiket, aciklama, min, max, adim)
-_A = lambda grup, etiket, aciklama="", mn=None, mx=None, adim=None, sec=None: dict(
-    grup=grup, etiket=etiket, aciklama=aciklama, min=mn, max=mx, adim=adim, secenekler=sec)
-ORTAK_ALANLAR = {
-    "zaman_dilimi": _A("Zaman ve coinler", "Ana mum", "Kararlar bu mumun kapanışında verilir", sec=list(TF_MS)),
-    "ust_zaman_dilimi": _A("Zaman ve coinler", "Üst zaman dilimi", "Trend filtresi için", sec=list(TF_MS)),
-    "coinler": _A("Zaman ve coinler", "Coinler", "top20, top30_alt (BTC/ETH hariç) ya da BTC,ETH,SOL gibi liste"),
-    "risk_yuzde": _A("Risk", "İşlem başı risk %", "Stop olursa bakiyenin yüzde kaçı kaybedilir", 0.05, 10, 0.05),
-    "maks_kaldirac": _A("Risk", "Maks. kaldıraç", "Likidasyon her zaman stoptan en az 2 kat uzakta tutulur", 1, 50, 1),
-    "maks_pozisyon": _A("Risk", "Maks. açık pozisyon", "", 1, 50, 1),
-    "ayni_yon_maks": _A("Risk", "Aynı yönde maks.", "Aynı anda en fazla kaç LONG (ya da SHORT)", 1, 50, 1),
-    "gunluk_zarar_limiti": _A("Risk", "Günlük zarar limiti %", "Dolunca o gün (UTC) yeni pozisyon açılmaz", 0.5, 100, 0.5),
-    "baslangic_bakiye": _A("Risk", "Başlangıç bakiyesi (USDT)", "Botun demo hesaptaki sanal alt bakiyesi", 50, 1e7, 50),
-    "bilesik": _A("Risk", "Bileşik büyüme", "Açık: risk güncel bakiyeye göre. Kapalı: başlangıç bakiyesine göre"),
-    "sl_atr": _A("Çıkış", "Stop (ATR)", "Girişin kaç ATR aleyhine stop", 0.2, 10, 0.1),
-    "min_sl_yuzde": _A("Çıkış", "Min. stop %", "Stop mesafesi en az", 0.05, 10, 0.05),
-    "maks_sl_yuzde": _A("Çıkış", "Maks. stop %", "Stop mesafesi en fazla", 0.1, 20, 0.1),
-    "tp_atr": _A("Çıkış", "Take profit (ATR)", "0 = TP yok, sadece trailing", 0, 20, 0.1),
-    "tp_limit": _A("Çıkış", "TP limit emir", "Açık: TP maker komisyonuyla, kaymasız"),
-    "trail_baslangic_atr": _A("Çıkış", "Trailing başlangıcı (ATR)", "Kâr bu kadar ATR olunca başlar", 0.1, 20, 0.1),
-    "trail_mesafe_atr": _A("Çıkış", "Trailing mesafesi (ATR)", "En iyi fiyattan bu kadar geri gelince kapatır", 0.1, 20, 0.1),
-    "zaman_stopu_mum": _A("Çıkış", "Zaman stopu (mum)", "Bu kadar mum sonra hâlâ açıksa kapat", 1, 5000, 1),
-    "bekleme_mum": _A("Çıkış", "Bekleme (mum)", "Kapanıştan sonra aynı coinde bekle", 0, 500, 1),
-    "funding_esik": _A("Giriş", "Funding eşiği %", "Boş = kapalı. Örnek 0.05: funding > %0.05 iken LONG açma", 0, 1, 0.01),
-    "komisyon": _A("Maliyet", "Taker komisyon", "Pozisyon boyutunda maliyet payı. 0.0005 = %0.05", 0, 0.01, 0.0001),
-    "kayma": _A("Maliyet", "Tahmini kayma", "Pozisyon boyutunda maliyet payı. 0.0002 = %0.02", 0, 0.01, 0.0001),
+_V = BotAyarlari()
+_P = lambda ad, kategori, etiket, aciklama="", mn=None, mx=None, adim=None, sec=None, tip=None, bos=False: \
+    (ad, Param(getattr(_V, ad), mn, mx, adim, aciklama, sec, kategori, etiket, tip, bos))
+TFLER = list(TF_MS)
+
+# Motorun parametreleri: her stratejide (ve ondan uretilen her botta) bulunur. Sinirlar sadece teknik/mantik sinirlari.
+MOTOR_PARAMETRELERI = dict([
+    _P("zaman_dilimi", "zaman", "Ana mum", "Kararlar bu mumun kapanışında verilir", sec=TFLER),
+    _P("ust_zaman_dilimi", "zaman", "Üst zaman dilimi", "Trend filtresi için", sec=TFLER),
+    _P("maks_pozisyon", "giris", "Maks. açık pozisyon", "", 1, 500, 1),
+    _P("ayni_yon_maks", "giris", "Aynı yönde maks.", "Aynı anda en fazla kaç LONG (ya da SHORT)", 1, 500, 1),
+    _P("bekleme_mum", "giris", "Bekleme (mum)", "Kapanıştan sonra aynı coinde bu kadar mum bekle", 0, 100000, 1),
+    _P("funding_esik", "giris", "Funding eşiği %", "Boş = kapalı. Örnek 0.05: funding > %0.05 iken LONG açma",
+       0, 10, 0.01, tip="float", bos=True),
+    _P("risk_yuzde", "risk", "İşlem başı risk %", "Stop olursa bütçenin yüzde kaçı kaybedilir", 0.01, 100, 0.05),
+    _P("bilesik", "risk", "Bileşik büyüme", "Açık: risk güncel bakiyeye göre. Kapalı: bütçeye göre"),
+    _P("gunluk_zarar_limiti", "risk", "Günlük zarar limiti %", "Dolunca o gün (UTC) yeni pozisyon açılmaz. Boş = kapalı",
+       0.1, 100, 0.5, tip="float", bos=True),
+    _P("atr_periyot", "cikis", "ATR periyodu", "SL / TP / trailing mesafelerinin ölçüsü", 2, 500, 1),
+    _P("sl_atr", "cikis", "Stop (ATR)", "Girişin kaç ATR aleyhine stop", 0.05, 50, 0.1),
+    _P("min_sl_yuzde", "cikis", "Min. stop %", "Stop mesafesi en az", 0.01, 50, 0.05),
+    _P("maks_sl_yuzde", "cikis", "Maks. stop %", "Stop mesafesi en fazla", 0.01, 90, 0.1),
+    _P("tp_atr", "cikis", "Take profit (ATR)", "0 = TP yok, sadece trailing", 0, 100, 0.1),
+    _P("tp_limit", "cikis", "TP limit emir", "Açık: TP maker komisyonuyla, kaymasız"),
+    _P("trail_baslangic_atr", "cikis", "Trailing başlangıcı (ATR)", "Kâr bu kadar ATR olunca başlar", 0, 100, 0.1),
+    _P("trail_mesafe_atr", "cikis", "Trailing mesafesi (ATR)",
+       "En iyi fiyattan bu kadar geri gelince kapatır (borsa sınırı %0.1-5)", 0.01, 100, 0.1),
+    _P("zaman_stopu_mum", "cikis", "Zaman stopu (mum)", "Bu kadar mum sonra hâlâ açıksa kapat", 1, 1000000, 1),
+    _P("komisyon", "maliyet", "Taker komisyon", "Pozisyon boyutunda maliyet payı. 0.0005 = %0.05", 0, 0.05, 0.0001),
+    _P("kayma", "maliyet", "Tahmini kayma", "Pozisyon boyutunda maliyet payı. 0.0002 = %0.02", 0, 0.05, 0.0001),
+])
+
+# Sadece botta olan ayarlar (stratejide yok)
+BOT_PARAMETRELERI = {
+    "coinler": Param([], aciklama="Botun işlem yapacağı coinler. Çalışan başka bir botta olan coin kullanılamaz",
+                     kategori="bot", etiket="Coinler", tip_="liste"),
+    "baslangic_bakiye": Param(_V.baslangic_bakiye, 10, 1e9, 50, "Botun demo hesaptaki sanal bakiyesi; risk buna göre",
+                              kategori="bot", etiket="Bütçe (USDT)"),
+    "maks_kaldirac": Param(_V.maks_kaldirac, 1, 125, 1, "Üst sınır; likidasyon her zaman stoptan en az 2 kat uzakta "
+                           "tutulur. Coinin borsadaki sınırını aşamaz", kategori="bot", etiket="Maks. kaldıraç"),
+    "margin_modu": Param(_V.margin_modu, aciklama="isolated: her pozisyon kendi marjiniyle. cross: ortak marjin",
+                         secenekler=["isolated", "cross"], kategori="bot", etiket="Margin modu"),
 }
 
 
-def _tip_adi(alan: str) -> str:
-    v = getattr(BotAyarlari(), alan)
-    if alan == "coinler":
-        return "coinler"
-    if alan == "funding_esik":
-        return "float_bos"
-    if alan in ("zaman_dilimi", "ust_zaman_dilimi"):
-        return "secim"
-    return "bool" if isinstance(v, bool) else "int" if isinstance(v, int) else \
-        "float" if isinstance(v, float) else "str"
+class Hata(ValueError):
+    pass
 
 
-class BotPaketi:
-    """canli.py'nin bekledigi arayuz: AYARLAR ve sinyaller()."""
+# ======================= deger cevirme =======================
+def cevir(prm: Param, deger, ad: str):
+    """Panelden / JSON'dan gelen degeri tipine cevirir, sinirlari kontrol eder. Hata: Hata(mesaj)."""
+    tip = prm.tip
+    if prm.bos_olabilir and (deger is None or (isinstance(deger, str) and not deger.strip())):
+        return None
+    if tip == "bool":
+        if isinstance(deger, str):
+            return deger.strip().lower() in ("1", "true", "evet", "on", "acik", "açık")
+        return bool(deger)
+    if tip == "liste":
+        if isinstance(deger, str):
+            deger = [x for x in re.split(r"[,\s]+", deger) if x]
+        if not isinstance(deger, (list, tuple)):
+            raise Hata(f"{ad}: liste olmali")
+        liste = []
+        for x in deger:
+            x = str(x).strip().upper().replace("/USDT:USDT", "").replace("USDT", "") or str(x).strip().upper()
+            if not COIN_KALIBI.fullmatch(x):
+                raise Hata(f"{ad}: gecersiz coin '{x}'")
+            if x not in liste:
+                liste.append(x)
+        return liste
+    if tip == "str":
+        s = str(deger).strip()
+        if prm.secenekler and s not in prm.secenekler:
+            raise Hata(f"{ad}: su degerlerden biri olmali: {', '.join(map(str, prm.secenekler))}")
+        return s
+    try:
+        v = int(float(deger)) if tip == "int" else float(deger)
+    except (TypeError, ValueError):
+        raise Hata(f"{ad}: sayi olmali")
+    if prm.min is not None and v < prm.min:
+        raise Hata(f"{ad}: en az {prm.min} olmali")
+    if prm.max is not None and v > prm.max:
+        raise Hata(f"{ad}: en fazla {prm.max} olmali")
+    return v
 
-    def __init__(self, ad, modul, ayar: BotAyarlari, parametreler: dict, aktif: bool):
-        self.ad, self.modul, self.AYARLAR, self.PARAMETRELER, self.AKTIF = ad, modul, ayar, parametreler, aktif
+
+def esit(a, b) -> bool:
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)) and not isinstance(a, bool) and not isinstance(b, bool):
+        return abs(float(a) - float(b)) < 1e-12
+    return a == b
+
+
+def farklar(eski: dict, yeni: dict, tanimlar: dict) -> list:
+    out = []
+    for k, prm in tanimlar.items():
+        if k in yeni and not esit(eski.get(k), yeni[k]):
+            out.append({"ad": k, "etiket": prm.etiket or k, "kategori": prm.kategori,
+                        "eski": eski.get(k), "yeni": yeni[k]})
+    return out
+
+
+def dogrula(tanimlar: dict, degerler: dict, taban: dict, kismi=True):
+    """degerler'i tanimlara gore temizler. taban: verilmeyenler icin mevcut degerler.
+    Doner: (tam_degerler, hatalar). kismi=False ise bilinmeyen alanlar hata."""
+    temiz, hatalar = dict(taban), []
+    for k, v in (degerler or {}).items():
+        prm = tanimlar.get(k)
+        if prm is None:
+            if not kismi:
+                hatalar.append(f"bilinmeyen alan: {k}")
+            continue
+        try:
+            temiz[k] = cevir(prm, v, prm.etiket or k)
+        except Hata as e:
+            hatalar.append(str(e))
+    if "min_sl_yuzde" in temiz and "maks_sl_yuzde" in temiz and temiz["min_sl_yuzde"] > temiz["maks_sl_yuzde"]:
+        hatalar.append("Min. stop %, maks. stop %'den büyük olamaz")
+    return temiz, hatalar
+
+
+# ======================= strateji yukleme =======================
+class StratejiPaketi:
+    """Strateji dosyasi: kod + parametre tanimlari (motor + stratejiye ozel), koddaki varsayilanlarla."""
+
+    def __init__(self, ad, modul):
+        self.ad, self.modul = ad, modul
         self.aciklama = (modul.__doc__ or "").strip()
+        vars_ = dict(getattr(modul, "VARSAYILANLAR", {}) or {})
+        ozel = dict(getattr(modul, "PARAMETRELER", {}) or {})
+        cakisan = set(ozel) & (set(MOTOR_PARAMETRELERI) | set(BOT_PARAMETRELERI))
+        if cakisan:
+            raise ValueError(f"{ad}: PARAMETRELER motor/bot parametre adlarini kullanamaz: {', '.join(cakisan)}")
+        bilinmeyen = set(vars_) - set(MOTOR_PARAMETRELERI)
+        if bilinmeyen:
+            raise ValueError(f"{ad}: VARSAYILANLAR'da bilinmeyen alan: {', '.join(bilinmeyen)}")
+        self.ozel = ozel
+        self.tanimlar = {**ozel, **{k: replace(p, varsayilan=vars_[k]) if k in vars_ else p
+                                    for k, p in MOTOR_PARAMETRELERI.items()}}
+        bv = dict(getattr(modul, "BOT_VARSAYILANLARI", {}) or {})
+        self.bot_varsayilan = {k: (bv[k] if k in bv else p.varsayilan) for k, p in BOT_PARAMETRELERI.items()
+                               if k != "coinler"}
+        self.bot_varsayilan_coinler = bv.get("coinler")      # "top20" gibi tanim ya da liste
+
+    def kod_varsayilanlari(self) -> dict:
+        return {k: p.varsayilan for k, p in self.tanimlar.items()}
 
     def sinyaller(self, df, ust, ayar):
         return self.modul.sinyaller(df, ust, ayar)
 
 
-# ---------------- ayar dosyalari ----------------
-def ayar_yolu(ad: str) -> str:
-    return os.path.join(AYAR_KLASORU, f"{ad}.json")
-
-
-def oku_ayarlar(ad: str) -> dict:
-    yol = ayar_yolu(ad)
-    if os.path.exists(yol):
-        with open(yol, encoding="utf-8") as f:
-            d = json.load(f)
-        return {"aktif": d.get("aktif"), "ortak": d.get("ortak") or {}, "ozel": d.get("ozel") or {}}
-    return {"aktif": None, "ortak": {}, "ozel": {}}
-
-
-def yaz_ayarlar(ad: str, veri: dict):
-    os.makedirs(AYAR_KLASORU, exist_ok=True)
-    with open(ayar_yolu(ad), "w", encoding="utf-8") as f:
-        json.dump(veri, f, indent=1, ensure_ascii=False)
-
-
-def _cevir(deger, tip, mn=None, mx=None, secenekler=None, alan=""):
-    """Panelden gelen degeri tipine cevirir ve sinirlari kontrol eder. Hata: ValueError(mesaj)."""
-    if tip == "bool":
-        if isinstance(deger, str):
-            return deger.strip().lower() in ("1", "true", "evet", "on", "acik")
-        return bool(deger)
-    if tip == "float_bos":
-        if deger in (None, ""):
-            return None
-        tip = "float"
-    if tip == "coinler":
-        if isinstance(deger, list):
-            liste = [str(x).strip().upper() for x in deger if str(x).strip()]
-        else:
-            s = str(deger).strip()
-            if re.fullmatch(r"top\d{1,3}(_alt)?", s.lower()):
-                return s.lower()
-            liste = [x.strip().upper() for x in s.split(",") if x.strip()]
-        if not liste or not all(re.fullmatch(r"[A-Z0-9]{1,20}", x) for x in liste):
-            raise ValueError(f"{alan}: 'top20', 'top30_alt' ya da 'BTC,ETH' gibi olmali")
-        return liste
-    if tip in ("secim", "str"):
-        s = str(deger).strip()
-        if secenekler and s not in secenekler:
-            raise ValueError(f"{alan}: su degerlerden biri olmali: {', '.join(map(str, secenekler))}")
-        return s
-    try:
-        v = int(float(deger)) if tip == "int" else float(deger)
-    except (TypeError, ValueError):
-        raise ValueError(f"{alan}: sayi olmali")
-    if mn is not None and v < mn:
-        raise ValueError(f"{alan}: en az {mn} olmali")
-    if mx is not None and v > mx:
-        raise ValueError(f"{alan}: en fazla {mx} olmali")
-    return v
-
-
-def dogrula(paket: BotPaketi, ortak: dict, ozel: dict):
-    """Doner: (temiz_ortak, temiz_ozel, hatalar)."""
-    t_ortak, t_ozel, hatalar = {}, {}, []
-    for k, v in (ortak or {}).items():
-        if k not in ORTAK_ALANLAR:
-            hatalar.append(f"bilinmeyen ayar: {k}")
-            continue
-        m = ORTAK_ALANLAR[k]
-        try:
-            t_ortak[k] = _cevir(v, _tip_adi(k), m["min"], m["max"], m["secenekler"], k)
-        except ValueError as e:
-            hatalar.append(str(e))
-    for k, v in (ozel or {}).items():
-        prm = paket.PARAMETRELER.get(k)
-        if prm is None:
-            hatalar.append(f"bilinmeyen parametre: {k}")
-            continue
-        try:
-            t_ozel[k] = _cevir(v, prm.tip, prm.min, prm.max, prm.secenekler, k)
-        except ValueError as e:
-            hatalar.append(str(e))
-    birlesik = {**{k: getattr(paket.AYARLAR, k) for k in ORTAK_ALANLAR}, **t_ortak}
-    if birlesik["min_sl_yuzde"] > birlesik["maks_sl_yuzde"]:
-        hatalar.append("min. stop %, maks. stop %'den buyuk olamaz")
-    return t_ortak, t_ozel, hatalar
-
-
-# ---------------- yukleme ----------------
 def _modul(ad: str, yeniden: bool):
-    isim = f"botlar.{ad}"
+    isim = f"stratejiler.{ad}"
     if KOK not in sys.path:
         sys.path.insert(0, KOK)
     if yeniden and isim in sys.modules:
@@ -182,122 +219,231 @@ def _modul(ad: str, yeniden: bool):
     return importlib.import_module(isim)
 
 
-def bot_yukle(ad: str, yeniden: bool = False, ayar_dosyasi: bool = True) -> BotPaketi:
-    m = _modul(ad, yeniden)
-    if not hasattr(m, "AYARLAR") or not hasattr(m, "sinyaller"):
-        raise ValueError(f"{ad}: AYARLAR ve sinyaller() tanimli olmali")
-    prm = dict(getattr(m, "PARAMETRELER", {}) or {})
-    p = {k: v.varsayilan for k, v in prm.items()}
-    ay = replace(m.AYARLAR, ad=ad, p=p)
-    aktif = bool(getattr(m, "AKTIF", True))
-    paket = BotPaketi(ad, m, ay, prm, aktif)
-    if ayar_dosyasi:
-        d = oku_ayarlar(ad)
-        ortak, ozel, hatalar = dogrula(paket, d["ortak"], d["ozel"])
-        if hatalar:
-            print(f"UYARI {ad} ayar dosyasinda gecersiz degerler atlandi: {'; '.join(hatalar)}")
-        paket.AYARLAR = replace(ay, **ortak, p={**p, **ozel})
-        if d["aktif"] is not None:
-            paket.AKTIF = bool(d["aktif"])
-    return paket
-
-
-def bot_adlari() -> list:
-    return sorted(f[:-3] for f in os.listdir(BOT_KLASORU)
+def strateji_adlari() -> list:
+    if not os.path.isdir(STRATEJI_KLASORU):
+        return []
+    return sorted(f[:-3] for f in os.listdir(STRATEJI_KLASORU)
                   if f.endswith(".py") and not f.startswith("_") and AD_KALIBI.match(f[:-3]))
 
 
-def botlari_bul(hepsi: bool = False, yeniden: bool = False) -> dict:
+def strateji_yukle(ad: str, yeniden: bool = False) -> StratejiPaketi:
+    if ad not in strateji_adlari():
+        raise Hata(f"strateji bulunamadi: {ad}")
+    m = _modul(ad, yeniden)
+    if not hasattr(m, "sinyaller"):
+        raise ValueError(f"{ad}: sinyaller() tanimli olmali")
+    paket = StratejiPaketi(ad, m)
+    _strateji_kaydi(paket)
+    return paket
+
+
+def stratejileri_bul(yeniden: bool = False) -> dict:
     out = {}
-    for ad in bot_adlari():
+    for ad in strateji_adlari():
         try:
-            b = bot_yukle(ad, yeniden)
-        except Exception as e:                      # bozuk bir bot dosyasi digerlerini engellemesin
-            print(f"UYARI {ad} yuklenemedi: {e}")
-            continue
-        if hepsi or b.AKTIF:
-            out[ad] = b
+            out[ad] = strateji_yukle(ad, yeniden)
+        except Exception as e:                      # bozuk bir strateji dosyasi digerlerini engellemesin
+            print(f"UYARI strateji {ad} yuklenemedi: {e}")
     return out
 
 
-def bot_kopyala(kaynak: str, yeni: str):
-    if not AD_KALIBI.match(yeni):
-        raise ValueError("Bot adi kucuk harf, rakam ve _ icermeli, harfle baslamali (2-31 karakter)")
-    hedef = os.path.join(BOT_KLASORU, f"{yeni}.py")
-    if os.path.exists(hedef):
-        raise ValueError(f"'{yeni}' adinda bir bot zaten var")
-    shutil.copyfile(os.path.join(BOT_KLASORU, f"{kaynak}.py"), hedef)
-    if os.path.exists(ayar_yolu(kaynak)):
-        os.makedirs(AYAR_KLASORU, exist_ok=True)
-        shutil.copyfile(ayar_yolu(kaynak), ayar_yolu(yeni))
+def _strateji_kaydi(paket: StratejiPaketi):
+    """Strateji DB'de yoksa koddaki varsayilanlarla surum 1 olarak ekle (yeni strateji: onay gerekmez)."""
+    if db.satir("SELECT 1 AS x FROM stratejiler WHERE ad=?", paket.ad):
+        return
+    d = paket.kod_varsayilanlari()
+    with db.islem() as c:
+        if c.execute("SELECT 1 FROM stratejiler WHERE ad=?", (paket.ad,)).fetchone():
+            return
+        c.execute("INSERT INTO stratejiler(ad, surum, degerler, guncelleme) VALUES(?,1,?,?)",
+                  (paket.ad, db.j(d), db.simdi()))
+        c.execute("INSERT INTO strateji_surumleri(strateji, surum, degerler, degisiklikler, aciklama, zaman) "
+                  "VALUES(?,1,?,?,?,?)", (paket.ad, db.j(d), "[]", "İlk kayıt (koddaki varsayılanlar)", db.simdi()))
 
 
-def ayar_json(ayar: BotAyarlari) -> dict:
-    """Botun etkin ayarlari, panelden geri yapistirilabilecek formatta."""
-    return {"bot": ayar.ad, "ortak": {k: getattr(ayar, k) for k in ORTAK_ALANLAR}, "ozel": dict(ayar.p)}
+def _tamamla(paket: StratejiPaketi, kayitli: dict) -> dict:
+    """DB'deki degerleri koddaki tanimlarla birlestir: yeni eklenen parametre -> kod varsayilani,
+    silinen parametre -> atilir, artik gecersiz deger -> kod varsayilani."""
+    out = {}
+    for k, prm in paket.tanimlar.items():
+        if k in kayitli:
+            try:
+                out[k] = cevir(prm, kayitli[k], k)
+                continue
+            except Hata:
+                pass
+        out[k] = prm.varsayilan
+    return out
 
 
-def _esit(a, b) -> bool:
-    if isinstance(a, (int, float)) and isinstance(b, (int, float)) and not isinstance(a, bool) and not isinstance(b, bool):
-        return abs(float(a) - float(b)) < 1e-12
-    return a == b
+def strateji_kaydi(paket: StratejiPaketi) -> dict:
+    r = db.satir("SELECT * FROM stratejiler WHERE ad=?", paket.ad)
+    return {"surum": r["surum"], "guncelleme": r["guncelleme"],
+            "degerler": _tamamla(paket, db.oku_json(r["degerler"], {}))}
 
 
-def json_ayristir(paket: BotPaketi, veri):
-    """Panele yapistirilan JSON'u dogrular. Iki bicim kabul edilir:
-    {"bot": ..., "ortak": {...}, "ozel": {...}}  ya da duz {"risk_yuzde": 1, "rsi_long_alt": 55}.
-    Kismi olabilir: verilmeyen ayarlar aynen kalir.
-    Doner: (temiz_ortak, temiz_ozel, degisiklikler, hatalar, uyarilar)."""
-    hatalar, uyarilar = [], []
+def strateji_degistir(paket: StratejiPaketi, yeni: dict, onay: bool, aciklama: str = "", kismi=True) -> dict:
+    """Strateji degerlerini degistirir. Her degisiklik onay ister:
+    onay=False -> sadece {"onay_gerekli": True, "degisiklikler": [...]} doner, hicbir sey yazilmaz.
+    onay=True  -> yeni surum yazilir."""
+    mevcut = strateji_kaydi(paket)
+    tam, hatalar = dogrula(paket.tanimlar, yeni, mevcut["degerler"], kismi)
+    if hatalar:
+        raise Hata("; ".join(hatalar))
+    deg = farklar(mevcut["degerler"], tam, paket.tanimlar)
+    if not deg:
+        return {"degisiklikler": [], "surum": mevcut["surum"]}
+    if not onay:
+        return {"onay_gerekli": True, "degisiklikler": deg, "surum": mevcut["surum"]}
+    with db.islem() as c:
+        surum = c.execute("SELECT surum FROM stratejiler WHERE ad=?", (paket.ad,)).fetchone()[0] + 1
+        c.execute("UPDATE stratejiler SET surum=?, degerler=?, guncelleme=? WHERE ad=?",
+                  (surum, db.j(tam), db.simdi(), paket.ad))
+        c.execute("INSERT INTO strateji_surumleri(strateji, surum, degerler, degisiklikler, aciklama, zaman) "
+                  "VALUES(?,?,?,?,?,?)", (paket.ad, surum, db.j(tam), db.j(deg), aciklama or "", db.simdi()))
+    return {"tamam": True, "degisiklikler": deg, "surum": surum}
+
+
+def strateji_surumleri(ad: str) -> list:
+    out = db.satirlar("SELECT surum, degisiklikler, aciklama, zaman FROM strateji_surumleri "
+                      "WHERE strateji=? ORDER BY surum DESC", ad)
+    for r in out:
+        r["degisiklikler"] = db.oku_json(r["degisiklikler"], [])
+    return out
+
+
+def strateji_surum_degerleri(ad: str, surum: int) -> dict:
+    r = db.satir("SELECT degerler FROM strateji_surumleri WHERE strateji=? AND surum=?", ad, surum)
+    if not r:
+        raise Hata("surum bulunamadi")
+    return db.oku_json(r["degerler"], {})
+
+
+# ======================= botlar =======================
+def _bot_satir(r) -> dict:
+    if not r:
+        return None
+    r = dict(r)
+    r["degerler"] = db.oku_json(r["degerler"], {})
+    r["bot_ayar"] = db.oku_json(r["bot_ayar"], {})
+    return r
+
+
+def bot_oku(bot_id: int) -> dict:
+    r = _bot_satir(db.satir("SELECT * FROM botlar WHERE id=?", bot_id))
+    if not r:
+        raise Hata("bot bulunamadi")
+    return r
+
+
+def botlar() -> list:
+    return [_bot_satir(r) for r in db.satirlar("SELECT * FROM botlar ORDER BY ad")]
+
+
+def bot_tam(bot: dict, paket: StratejiPaketi):
+    """Botun etkin degerleri, koddaki tanimlarla tamamlanmis: (strateji_degerleri, bot_ayar)."""
+    deg = _tamamla(paket, bot["degerler"])
+    ba = {}
+    for k, prm in BOT_PARAMETRELERI.items():
+        try:
+            ba[k] = cevir(prm, bot["bot_ayar"][k], k) if k in bot["bot_ayar"] else prm.varsayilan
+        except Hata:
+            ba[k] = prm.varsayilan
+    return deg, ba
+
+
+def ad_kontrol(ad: str):
+    if not AD_KALIBI.match(ad or ""):
+        raise Hata("Ad küçük harf, rakam ve _ içermeli, harfle başlamalı (2-31 karakter)")
+    if db.satir("SELECT 1 AS x FROM botlar WHERE ad=?", ad):
+        raise Hata(f"'{ad}' adında bir bot zaten var")
+
+
+def bot_uret(paket: StratejiPaketi, ad: str, coinler=None) -> int:
+    """Stratejinin GUNCEL degerlerinin kopyasiyla yeni bot."""
+    ad_kontrol(ad)
+    k = strateji_kaydi(paket)
+    ba = dict(paket.bot_varsayilan)
+    ba["coinler"] = cevir(BOT_PARAMETRELERI["coinler"], coinler or [], "coinler")
+    t = db.simdi()
+    return db.calistir("INSERT INTO botlar(ad, strateji, strateji_surum, degerler, bot_ayar, olusturma, guncelleme) "
+                       "VALUES(?,?,?,?,?,?,?)", ad, paket.ad, k["surum"], db.j(k["degerler"]), db.j(ba), t, t)
+
+
+def bot_kopyala(bot: dict, ad: str) -> int:
+    ad_kontrol(ad)
+    t = db.simdi()
+    return db.calistir("INSERT INTO botlar(ad, strateji, strateji_surum, degerler, bot_ayar, olusturma, guncelleme) "
+                       "VALUES(?,?,?,?,?,?,?)", ad, bot["strateji"], bot["strateji_surum"], db.j(bot["degerler"]),
+                       db.j(bot["bot_ayar"]), t, t)
+
+
+def bot_kaydet(bot: dict, paket: StratejiPaketi, degerler: dict = None, bot_ayar: dict = None,
+               kismi=True, strateji_surum: int = None) -> list:
+    """Bot degerlerini yazar (onay YOK). Doner: degisiklik listesi."""
+    deg, ba = bot_tam(bot, paket)
+    yeni_deg, h1 = dogrula(paket.tanimlar, degerler or {}, deg, kismi)
+    yeni_ba, h2 = dogrula(BOT_PARAMETRELERI, bot_ayar or {}, ba, kismi)
+    if h1 or h2:
+        raise Hata("; ".join(h1 + h2))
+    degisen = farklar(deg, yeni_deg, paket.tanimlar) + farklar(ba, yeni_ba, BOT_PARAMETRELERI)
+    db.calistir("UPDATE botlar SET degerler=?, bot_ayar=?, strateji_surum=COALESCE(?, strateji_surum), guncelleme=? "
+                "WHERE id=?", db.j(yeni_deg), db.j(yeni_ba), strateji_surum, db.simdi(), bot["id"])
+    return degisen
+
+
+def bot_sil(bot: dict):
+    if any(c["bot_id"] == bot["id"] for c in db.aktif_calistirmalar()):
+        raise Hata("Çalışan bot silinemez, önce durdur")
+    db.calistir("DELETE FROM botlar WHERE id=?", bot["id"])
+
+
+def json_ayristir(bot: dict, paket: StratejiPaketi, veri) -> tuple:
+    """Bota yapistirilan JSON. Bicimler: {"strateji_degerleri": {...}, "bot_ayar": {...}} ya da duz
+    {"risk_yuzde": 1, "ema_n": 30, "coinler": [...]}. Kismi olabilir.
+    Doner: (degerler, bot_ayar, hatalar). Dogrulama bot_kaydet'te."""
+    import json
     if isinstance(veri, str):
         try:
             veri = json.loads(veri)
         except ValueError as e:
-            return {}, {}, [], [f"JSON okunamadi: {e}"], []
+            return {}, {}, [f"JSON okunamadi: {e}"]
     if not isinstance(veri, dict):
-        return {}, {}, [], ["JSON bir nesne olmali: { ... }"], []
-    ortak, ozel = {}, {}
-    if "ortak" in veri or "ozel" in veri:
-        fazla = set(veri) - {"bot", "ortak", "ozel"}
-        if fazla:
-            hatalar.append(f"bilinmeyen ust alan: {', '.join(sorted(fazla))}")
-        ortak, ozel = dict(veri.get("ortak") or {}), dict(veri.get("ozel") or {})
-    else:
-        for k, v in veri.items():
-            if k == "bot":
-                continue
-            if k in ORTAK_ALANLAR:
-                ortak[k] = v
-            elif k in paket.PARAMETRELER:
-                ozel[k] = v
-            else:
-                hatalar.append(f"bilinmeyen alan: {k}")
-    bot = veri.get("bot")
-    if bot and bot != paket.ad:
-        uyarilar.append(f"Bu JSON '{bot}' botuna ait; '{paket.ad}' botuna uygulanacak.")
-    t_ortak, t_ozel, h = dogrula(paket, ortak, ozel)
-    hatalar += h
-    degisiklik = []
-    for k, v in t_ortak.items():
-        eski = getattr(paket.AYARLAR, k)
-        if not _esit(eski, v):
-            degisiklik.append({"alan": k, "tur": "ortak", "eski": eski, "yeni": v})
-    for k, v in t_ozel.items():
-        eski = paket.AYARLAR.p.get(k)
-        if not _esit(eski, v):
-            degisiklik.append({"alan": k, "tur": "ozel", "eski": eski, "yeni": v})
-    return t_ortak, t_ozel, degisiklik, hatalar, uyarilar
+        return {}, {}, ["JSON bir nesne olmali: { ... }"]
+    if "strateji_degerleri" in veri or "bot_ayar" in veri:
+        return dict(veri.get("strateji_degerleri") or {}), dict(veri.get("bot_ayar") or {}), []
+    deg, ba, hatalar = {}, {}, []
+    for k, v in veri.items():
+        if k in ("bot", "strateji", "strateji_surum"):
+            continue
+        if k in paket.tanimlar:
+            deg[k] = v
+        elif k in BOT_PARAMETRELERI:
+            ba[k] = v
+        else:
+            hatalar.append(f"bilinmeyen alan: {k}")
+    return deg, ba, hatalar
 
 
-def ayar_ozeti(paket: BotPaketi) -> dict:
-    """Panel icin: ortak ve ozel ayarlarin mevcut degerleri, varsayilanlari ve aciklamalari."""
-    varsayilan = paket.modul.AYARLAR
-    ortak = []
-    for k, m in ORTAK_ALANLAR.items():
-        ortak.append({**m, "ad": k, "tip": _tip_adi(k), "deger": getattr(paket.AYARLAR, k),
-                      "varsayilan": getattr(varsayilan, k)})
-    ozel = [{"ad": k, "tip": p.tip, "deger": paket.AYARLAR.p.get(k, p.varsayilan), "varsayilan": p.varsayilan,
-             "min": p.min, "max": p.max, "adim": p.adim, "aciklama": p.aciklama, "secenekler": p.secenekler}
-            for k, p in paket.PARAMETRELER.items()]
-    return {"ad": paket.ad, "aktif": paket.AKTIF, "aciklama": paket.aciklama, "ortak": ortak, "ozel": ozel,
-            "degisti": bool(oku_ayarlar(paket.ad)["ortak"] or oku_ayarlar(paket.ad)["ozel"])}
+# ======================= calisma ayarlari =======================
+def ayar_olustur(paket: StratejiPaketi, degerler: dict, bot_ayar: dict, ad: str) -> BotAyarlari:
+    """Strateji degerleri + bot ayarlari -> motorun kullandigi BotAyarlari (p: stratejiye ozel parametreler)."""
+    alanlar = {f.name for f in fields(BotAyarlari)}
+    ortak = {k: v for k, v in degerler.items() if k in alanlar}
+    ortak.update({k: v for k, v in bot_ayar.items() if k in alanlar})
+    p = {k: degerler.get(k, prm.varsayilan) for k, prm in paket.ozel.items()}
+    return BotAyarlari(**ortak, ad=ad, p=p)
+
+
+def alan_listesi(tanimlar: dict, degerler: dict, karsilastir: dict = None) -> list:
+    """Panel icin alan bilgileri. karsilastir: 'referans' degerler (bot icin strateji degerleri)."""
+    out = []
+    for k, p in tanimlar.items():
+        a = {"ad": k, "etiket": p.etiket or k, "kategori": p.kategori, "tip": p.tip, "deger": degerler.get(k),
+             "varsayilan": p.varsayilan, "min": p.min, "max": p.max, "adim": p.adim, "aciklama": p.aciklama,
+             "secenekler": p.secenekler, "bos_olabilir": p.bos_olabilir}
+        if karsilastir is not None:
+            a["referans"] = karsilastir.get(k)
+            a["farkli"] = not esit(karsilastir.get(k), degerler.get(k))
+        out.append(a)
+    return out

@@ -1,15 +1,13 @@
-"""Demo kayitlarindan (sonuclar/demo_.../<bot>/islemler.csv, bakiye.csv) istatistik ve HTML rapor."""
+"""Calistirma kayitlarindan (SQLite: islemler, bakiye, calistirmalar) istatistik ve HTML rapor."""
 import html as _html
 import json
 import math
-import os
 
 import numpy as np
 import pandas as pd
 
+from . import db
 from .veri import ms_tarih
-
-AYIRAC = ";"
 
 
 # ======================= hesaplar =======================
@@ -87,20 +85,10 @@ def _f(v, ondalik=2):
 
 
 # ======================= kayit =======================
-def ayar_sozlugu(sonuc: dict) -> dict:
-    if sonuc.get("ayar_json"):
-        return sonuc["ayar_json"]
-    from .parametre import ayar_json
-    return ayar_json(sonuc["ayar"])
-
-
-def ayar_metni(sonuc: dict) -> str:
-    return json.dumps(ayar_sozlugu(sonuc), ensure_ascii=False, indent=1, default=str)
-
-
 def ayar_html(sonuc: dict) -> str:
-    return ("<details class='ayarlar'><summary>Kullanilan ayarlar (JSON) - panelde Botlar > JSON'a yapistirilabilir</summary>"
-            f"<pre>{_html.escape(ayar_metni(sonuc))}</pre></details>")
+    metin = json.dumps(sonuc.get("ayarlar") or {}, ensure_ascii=False, indent=1, default=str)
+    return ("<details class='ayarlar'><summary>Kullanilan ayarlar (JSON) - panelde bota yapistirilabilir</summary>"
+            f"<pre>{_html.escape(metin)}</pre></details>")
 
 
 # ======================= HTML =======================
@@ -166,7 +154,7 @@ def _tablo_html(df: pd.DataFrame, renkli=("Net", "Getiri %", "Ort. R")) -> str:
 
 def _ozet_html(sonuc) -> str:
     b, s = sonuc["kos_bas"], sonuc["kos_son"]
-    o = ozet(sonuc["islemler"], sonuc["egri"], sonuc["ayar"].baslangic_bakiye, b, s)
+    o = ozet(sonuc["islemler"], sonuc["egri"], sonuc["butce"], b, s)
     h = [f"<table class='ozet'><thead><tr><th></th><th>{ms_tarih(b)} &rarr; {ms_tarih(s)}</th></tr></thead><tbody>"]
     for k, v in o.items():
         sinif = ""
@@ -177,11 +165,11 @@ def _ozet_html(sonuc) -> str:
 
 
 def _bot_html(sonuc, renk) -> str:
-    ayar, isl, egri = sonuc["ayar"], sonuc["islemler"], sonuc["egri"]
-    b, s = sonuc["kos_bas"], sonuc["kos_son"]
-    h = [f"<section><h2>{_html.escape(ayar.ad)} <small>{ayar.zaman_dilimi}</small></h2>",
+    isl, egri = sonuc["islemler"], sonuc["egri"]
+    alt = f"{sonuc['strateji']} v{sonuc['strateji_surum']} &middot; {sonuc['tf']} &middot; calistirma #{sonuc['id']}"
+    h = [f"<section><h2>{_html.escape(sonuc['baslik'])} <small>{_html.escape(alt)}</small></h2>",
          _ozet_html(sonuc), "<h3>Bakiye</h3>",
-         _svg([(ayar.ad, egri["t"].to_numpy(), egri["v"].to_numpy(), renk)])]
+         _svg([(sonuc["baslik"], egri["t"].to_numpy(), egri["v"].to_numpy(), renk)])]
     if len(egri):
         v = egri["v"].to_numpy(dtype=float)
         dd = -(np.maximum.accumulate(v) - v) / np.maximum.accumulate(v) * 100
@@ -223,7 +211,7 @@ th{color:var(--mut);font-weight:600}.poz{color:#2b9348}.neg{color:#e03131}
 """
 
 
-def html_rapor(sonuclar: list, yol: str, baslik: str):
+def html_rapor(sonuclar: list, baslik: str, yol: str = None) -> str:
     h = ["<!DOCTYPE html><html lang='tr'><head><meta charset='utf-8'>",
          "<meta name='viewport' content='width=device-width,initial-scale=1'>",
          f"<title>{_html.escape(baslik)}</title><style>{CSS}</style></head><body>",
@@ -232,36 +220,36 @@ def html_rapor(sonuclar: list, yol: str, baslik: str):
         h.append(_bot_html(so, CIZGI[i % len(CIZGI)]))
     h.append("<p class='bos' style='margin-top:40px'>K/Z ve komisyon demo borsadaki gercek islemlerden alinir. "
              "Funding dahil degildir.</p></body></html>")
-    with open(yol, "w", encoding="utf-8") as f:
-        f.write("".join(h))
+    metin = "".join(h)
+    if yol:
+        with open(yol, "w", encoding="utf-8") as f:
+            f.write(metin)
+    return metin
 
 
-# ======================= demo kayitlarindan rapor =======================
-def klasorden_sonuclar(klasor: str, ayarlar: dict) -> list:
-    """sonuclar/demo_.../<bot>/ altindaki islemler.csv ve bakiye.csv dosyalarindan rapor verisi."""
-    sonuclar = []
-    for ad in sorted(os.listdir(klasor)):
-        alt = os.path.join(klasor, ad)
-        if not os.path.isdir(alt):
-            continue
-        yol_i, yol_b = os.path.join(alt, "islemler.csv"), os.path.join(alt, "bakiye.csv")
-        isl = pd.read_csv(yol_i, sep=AYIRAC, encoding="utf-8-sig") if os.path.exists(yol_i) else pd.DataFrame()
-        egri = (pd.read_csv(yol_b, sep=AYIRAC, encoding="utf-8-sig")[["t", "ozvarlik"]].rename(columns={"ozvarlik": "v"})
-                if os.path.exists(yol_b) else pd.DataFrame(columns=["t", "v"]))
-        meta = {}
-        if os.path.exists(os.path.join(alt, "meta.json")):
-            with open(os.path.join(alt, "meta.json"), encoding="utf-8") as f:
-                meta = json.load(f)
-        ayar = ayarlar.get(ad)
-        if ayar is None or (isl.empty and egri.empty):
-            continue
-        b = int(meta.get("baslangic_t", egri["t"].min() if len(egri) else 0))
-        s = int(egri["t"].max()) if len(egri) else b + 1
-        aj = None
-        if meta.get("ayarlar"):
-            from .parametre import ORTAK_ALANLAR
-            m = meta["ayarlar"]
-            aj = {"bot": ad, "ortak": {k: m.get(k) for k in ORTAK_ALANLAR if k in m}, "ozel": m.get("p") or {}}
-        sonuclar.append({"ayar": ayar, "islemler": isl, "egri": egri, "kos_bas": b, "kos_son": max(s, b + 1),
-                         "ayar_json": aj})
-    return sonuclar
+# ======================= veritabanindan rapor =======================
+def calistirma_sonucu(cid: int):
+    """Bir calistirmanin rapor verisi; kayit yoksa None."""
+    c = db.satir("SELECT * FROM calistirmalar WHERE id=?", cid)
+    if not c:
+        return None
+    isl = pd.DataFrame(db.satirlar(f"SELECT {', '.join(db.ISLEM_SUTUNLARI)} FROM islemler "
+                                   f"WHERE calistirma_id=? ORDER BY cikis_t", cid), columns=db.ISLEM_SUTUNLARI)
+    egri = pd.DataFrame(db.satirlar("SELECT t, ozvarlik AS v FROM bakiye WHERE calistirma_id=? ORDER BY t", cid),
+                        columns=["t", "v"])
+    ayarlar = db.oku_json(c["ayarlar"], {})
+    from .veri import coin
+    isl["sembol"] = isl["sembol"].map(lambda x: coin(str(x)))
+    b = int(c["baslangic"])
+    s = int(c["bitis"] or (egri["t"].max() if len(egri) else db.simdi()))
+    return {"id": cid, "baslik": c["bot_ad"], "strateji": c["strateji"], "strateji_surum": c["strateji_surum"],
+            "tf": (ayarlar.get("strateji_degerleri") or {}).get("zaman_dilimi", ""),
+            "butce": float((ayarlar.get("bot_ayar") or {}).get("baslangic_bakiye") or 1000),
+            "islemler": isl, "egri": egri, "kos_bas": b, "kos_son": max(s, b + 1), "ayarlar": ayarlar}
+
+
+def calistirma_raporu(cid: int) -> str:
+    so = calistirma_sonucu(cid)
+    if so is None:
+        raise ValueError("calistirma bulunamadi")
+    return html_rapor([so], f"{so['baslik']} raporu")

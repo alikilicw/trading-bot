@@ -14,6 +14,6 @@ services:
     ports:
       - "8085:8080"                 # disaridan 8085 -> konteyner icinde 8080. Tarayicidan http://localhost:8085 ya da http://SUNUCU_IP:8085
     volumes:                        # bunlar bilgisayarin/sunucunun diskinde kalir, konteyner silinse de kaybolmaz
-      - ./data:/app/data
-      - ./sonuclar:/app/sonuclar
-      - ./botlar:/app/botlar
+      - ./data:/app/data            # sistem.db (stratejiler, botlar, kayitlar) ve motor.log
+      - ./sonuclar:/app/sonuclar    # runner.py rapor ciktilari
+      - ./stratejiler:/app/stratejiler
