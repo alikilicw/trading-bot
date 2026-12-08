@@ -90,13 +90,16 @@ def seviyeler(ayar: BotAyarlari, yon: int, fiyat: float, atr_deger: float) -> di
     }
 
 
-def boyut(ayar: BotAyarlari, bakiye: float, serbest: float, stop_pct: float):
+def boyut(ayar: BotAyarlari, bakiye: float, serbest: float, stop_pct: float, borsa_siniri: Optional[int] = None):
     """Risk bazli boyut: stop olursa (komisyon+kayma dahil) bakiyenin risk_yuzde'si kaybedilir.
+    borsa_siniri: coinin borsadaki en yuksek kaldiraci (None = bilinmiyor).
     Doner: (pozisyon buyuklugu USDT, kaldirac, risk USDT)."""
     baz = bakiye if ayar.bilesik else min(bakiye, ayar.baslangic_bakiye)
     risk = baz * ayar.risk_yuzde / 100
     notional = risk / (stop_pct + 2 * (ayar.komisyon + ayar.kayma))
     kaldirac = max(1, min(ayar.maks_kaldirac, int(0.5 / stop_pct)))   # likidasyon ~1/kaldirac uzakta
+    if borsa_siniri:
+        kaldirac = min(kaldirac, borsa_siniri)
     if notional / kaldirac > serbest * 0.95:                            # marjin yetmiyorsa kucult
         notional = max(0.0, serbest * 0.95 * kaldirac)
     return notional, kaldirac, risk

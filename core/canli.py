@@ -102,6 +102,7 @@ class DemoHesap(HesapTemel):
         self._bakiye = float(ayar.baslangic_bakiye)
         self._margin_ok: set = set()          # margin modu ayarlanmis coinler (her giriste REST olmasin)
         self._kaldirac: dict = {}             # sembol -> borsada ayarli kaldirac
+        self._kademeler: dict = {}            # sembol -> borsanin kaldirac kademeleri
 
     @property
     def bakiye(self) -> float:
@@ -133,6 +134,22 @@ class DemoHesap(HesapTemel):
                 return p
         return None
 
+    def _kaldirac_siniri(self, s, notional):
+        """Coinin bu pozisyon buyuklugunde izin verdigi en yuksek kaldirac. Okunamazsa None (sinir uygulanmaz)."""
+        if s not in self._kademeler:
+            try:
+                kademeler = tekrar(self.ex.fetch_leverage_tiers, [s]).get(s)
+            except ccxt.BaseError as e:
+                kademeler = None
+                if self.olay:
+                    self.olay("UYARI", f"{s}: kaldirac siniri okunamadi: {str(e)[:120]}")
+            if not kademeler:
+                return None                       # sonraki giriste tekrar denenir
+            self._kademeler[s] = kademeler
+        kademeler = self._kademeler[s]
+        k = next((k for k in kademeler if notional <= k["maxNotional"]), kademeler[-1])
+        return int(k["maxLeverage"])
+
     def _margin_kaldirac(self, s, kaldirac):
         a = self.ayar
         if s not in self._margin_ok:
@@ -149,7 +166,11 @@ class DemoHesap(HesapTemel):
     def ac(self, s, yon, fiyat, atr_deger, t, etiket):
         a, ex = self.ayar, self.ex
         sv = seviyeler(a, yon, fiyat, atr_deger)
-        notional, kaldirac, risk = boyut(a, self._bakiye, self.serbest(), sv["stop_pct"])
+        serbest = self.serbest()
+        notional, kaldirac, risk = boyut(a, self._bakiye, serbest, sv["stop_pct"])
+        sinir = self._kaldirac_siniri(s, notional)
+        if sinir and sinir < kaldirac:           # dusuk kaldiracla marjin artar: boyut yeniden hesaplanir
+            notional, kaldirac, risk = boyut(a, self._bakiye, serbest, sv["stop_pct"], sinir)
         min_cost = ((ex.markets[s].get("limits") or {}).get("cost") or {}).get("min") or 5
         if notional < max(5, min_cost) * 1.05:
             return None
