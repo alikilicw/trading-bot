@@ -167,8 +167,8 @@ def _ozet_html(sonuc) -> str:
 
 def _bot_html(sonuc, renk) -> str:
     isl, egri = sonuc["islemler"], sonuc["egri"]
-    alt = (f"{sonuc['mod']} &middot; {sonuc['strateji']} v{sonuc['strateji_surum']} &middot; {sonuc['tf']} "
-           f"&middot; calistirma #{sonuc['id']}")
+    alt = (f"{sonuc['mod']} · {sonuc['strateji']} v{sonuc['strateji_surum']} · {sonuc['tf']} "
+           f"· calistirma #{sonuc['id']}")
     h = [f"<section><h2>{_html.escape(sonuc['baslik'])} <small>{_html.escape(alt)}</small></h2>",
          _ozet_html(sonuc), "<h3>Bakiye</h3>",
          _svg([(sonuc["baslik"], egri["t"].to_numpy(), egri["v"].to_numpy(), renk)])]
@@ -195,14 +195,13 @@ def _bot_html(sonuc, renk) -> str:
 
 
 CSS = """
-:root{--bg:#fff;--fg:#1d2330;--mut:#6b7280;--cizgi:#e5e7eb;--kart:#f8fafc}
-@media(prefers-color-scheme:dark){:root{--bg:#111418;--fg:#e6e8eb;--mut:#9aa3ae;--cizgi:#2a2f36;--kart:#171b21}}
-body{background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;max-width:1040px;margin:24px auto;padding:0 16px}
+:root{color-scheme:dark;--bg:#0a0d13;--fg:#e7ebf3;--mut:#8b95a8;--cizgi:#222a38;--kart:#11161f}
+body{background:var(--bg);color:var(--fg);font:14px/1.5 "Segoe UI Variable","Segoe UI",system-ui,-apple-system,sans-serif;max-width:1040px;margin:24px auto;padding:0 16px}
 h1{font-size:22px}h2{font-size:18px;margin-top:40px;border-bottom:1px solid var(--cizgi);padding-bottom:6px}
 h2 small,h1 small{color:var(--mut);font-weight:400;font-size:13px}h3{font-size:14px;margin:20px 0 6px;color:var(--mut)}
 table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;font-size:13px}
 th,td{padding:5px 8px;border-bottom:1px solid var(--cizgi);text-align:right}th:first-child,td:first-child{text-align:left}
-th{color:var(--mut);font-weight:600}.poz{color:#2b9348}.neg{color:#e03131}
+th{color:var(--mut);font-weight:600}.poz{color:#2fd28a}.neg{color:#ff5c6c}
 .ozet{max-width:620px}.grafik{width:100%;height:auto;background:var(--kart);border-radius:8px}
 .izgara{stroke:var(--cizgi);stroke-width:1}.eksen{fill:var(--mut);font-size:11px}
 .izgara2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
