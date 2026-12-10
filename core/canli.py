@@ -54,6 +54,17 @@ def demo_borsa():
     return ex
 
 
+def _dene(fn, n=3):
+    """Borsa emri: hata verirse 1 sn arayla n kez dener (son hatayi yukari iletir)."""
+    for i in range(n):
+        try:
+            return fn()
+        except ccxt.BaseError:
+            if i == n - 1:
+                raise
+            time.sleep(1)
+
+
 def _fiyatlar(ex, semboller) -> dict:
     try:
         r = ex.fetch_last_prices(semboller)
@@ -181,10 +192,9 @@ class DemoHesap(HesapTemel):
         self._margin_kaldirac(s, kaldirac)
         since = ex.milliseconds() - 2000
         ex.create_market_order(s, "buy" if yon == 1 else "sell", miktar)
-        bp = self._borsa_pozisyon(s)
-        if bp is None:
-            if self.olay:
-                self.olay("UYARI", f"{s}: emir gonderildi ama pozisyon okunamadi, borsadan kontrol et")
+        bp = self._pozisyon_bekle(s)
+        if bp is None:                       # korumasiz pozisyon birakma: emirdeki miktari geri kapat
+            self._acil_kapat(s, yon, miktar)
             return None
         giris, adet = float(bp["entryPrice"]), float(bp["contracts"])
         sv = seviyeler(a, yon, giris, atr_deger)                 # gercek giris fiyatina gore
@@ -193,15 +203,42 @@ class DemoHesap(HesapTemel):
                      px(sv["tp"]) if sv["tp"] else None, px(sv["act"]), sv["trail_pct"], sv["atr"], risk,
                      since, 0.0, dict(etiket), tepe=giris)
         self.pozlar[s] = p
-        self._koruma(p)
         if self.olay:
             self.olay("ACILIS", p)
+        if not self._koruma(p):
+            self.kapat(s, t, "SL KONAMADI")
         return p
 
-    def _koruma(self, p: Pozisyon):
-        """SL, TP ve trailing emirleri borsaya: bot kapansa bile calisirlar."""
+    def _pozisyon_bekle(self, s, deneme=5):
+        """Piyasa emrinden sonra pozisyonu oku; borsa gec yansitabilir, 1 sn arayla birkac kez dener."""
+        for _ in range(deneme):
+            bp = self._borsa_pozisyon(s)
+            if bp is not None:
+                return bp
+            time.sleep(1)
+        return None
+
+    def _acil_kapat(self, s, yon, miktar):
+        try:
+            self.ex.create_market_order(s, "sell" if yon == 1 else "buy", miktar, params={"reduceOnly": True})
+            msg = "kapatma emri gonderildi"
+        except ccxt.BaseError as e:
+            msg = f"kapatma emri de basarisiz (pozisyon hic acilmadiysa normal): {str(e)[:120]}"
+        if self.olay:
+            self.olay("UYARI", f"{s}: emir gonderildi ama pozisyon okunamadi; {msg}. Borsadan kontrol et")
+
+    def _koruma(self, p: Pozisyon) -> bool:
+        """SL, TP ve trailing emirleri borsaya: bot kapansa bile calisirlar. SL konamazsa False
+        (TP ve trailing konamazsa sadece uyari: pozisyon yine de stopla korunuyor)."""
         kapat = "sell" if p.yon == 1 else "buy"
-        emirler = [("SL", "market", None, {"stopLossPrice": p.sl})]
+        try:
+            _dene(lambda: self.ex.create_order(p.sembol, "market", kapat, p.adet, None,
+                                               params={"stopLossPrice": p.sl, "reduceOnly": True}))
+        except ccxt.BaseError as e:
+            if self.olay:
+                self.olay("UYARI", f"SL emri konamadi ({p.sembol}), pozisyon kapatiliyor: {str(e)[:150]}")
+            return False
+        emirler = []
         if p.tp and self.ayar.tp_limit:
             emirler.append(("TP", "limit", p.tp, {}))           # deftere limit emir: maker komisyonu
         elif p.tp:
@@ -213,6 +250,7 @@ class DemoHesap(HesapTemel):
             except ccxt.BaseError as e:
                 if self.olay:
                     self.olay("UYARI", f"{ad} emri konamadi ({p.sembol}): {str(e)[:150]}")
+        return True
 
     def kapat(self, s, t, neden):
         p = self.pozlar[s]
