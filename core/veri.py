@@ -63,26 +63,29 @@ def coin(sembol_: str) -> str:
     return sembol_.split("/")[0]
 
 
-_COIN_ONBELLEK = {"zaman": 0.0, "liste": None}
+_COIN_ONBELLEK: dict = {}          # kaynak -> (zaman, liste)
 _coin_kilit = threading.Lock()
 COIN_ONBELLEK_SN = 300
+TOP_KALIBI = re.compile(r"top(\d{1,3})(_alt)?")
 
 
-def coin_listesi(yenile: bool = False) -> list:
-    """Demo borsada islem gorebilen USDT perpetual coinler, GERCEK piyasanin 24s hacmine gore sirali.
-    Doner: [{"coin", "hacim" (USDT), "fiyat", "degisim" (%)}]. 5 dk onbellek (tickers istegi ~10 sn surebilir).
-    API anahtari gerekmez."""
+def coin_listesi(yenile: bool = False, kaynak: str = "demo") -> list:
+    """USDT perpetual coinler, GERCEK piyasanin 24s hacmine gore sirali. kaynak='demo': sadece demo borsada
+    islem gorebilenler, 'gercek': hepsi. Doner: [{"coin", "hacim" (USDT), "fiyat", "degisim" (%)}].
+    5 dk onbellek (tickers istegi ~10 sn surebilir). API anahtari gerekmez."""
     with _coin_kilit:
-        o = _COIN_ONBELLEK
-        if not yenile and o["liste"] is not None and time.time() - o["zaman"] < COIN_ONBELLEK_SN:
-            return o["liste"]
-        demo = ccxt.binanceusdm({"enableRateLimit": True})
-        demo.enable_demo_trading(True)
-        tekrar(demo.load_markets)
-        demoda = {mk["base"] for mk in demo.markets.values() if _uygun_mu(mk)}
+        o = _COIN_ONBELLEK.get(kaynak)
+        if not yenile and o and time.time() - o[0] < COIN_ONBELLEK_SN:
+            return o[1]
         ex = acik_borsa()
         tekrar(ex.load_markets)
-        uygun = [s for s, mk in ex.markets.items() if _uygun_mu(mk) and mk["base"] in demoda]
+        uygun = [s for s, mk in ex.markets.items() if _uygun_mu(mk)]
+        if kaynak == "demo":
+            demo = ccxt.binanceusdm({"enableRateLimit": True})
+            demo.enable_demo_trading(True)
+            tekrar(demo.load_markets)
+            demoda = {mk["base"] for mk in demo.markets.values() if _uygun_mu(mk)}
+            uygun = [s for s in uygun if ex.markets[s]["base"] in demoda]
         tick = tekrar(ex.fetch_tickers, uygun)
         liste = []
         for s in uygun:
@@ -90,14 +93,14 @@ def coin_listesi(yenile: bool = False) -> list:
             liste.append({"coin": ex.markets[s]["base"], "hacim": float(t.get("quoteVolume") or 0),
                           "fiyat": t.get("last"), "degisim": t.get("percentage")})
         liste.sort(key=lambda x: x["hacim"], reverse=True)
-        o["zaman"], o["liste"] = time.time(), liste
+        _COIN_ONBELLEK[kaynak] = (time.time(), liste)
         return liste
 
 
-def top_coinler(tanim: str) -> list:
+def top_coinler(tanim: str, kaynak: str = "demo") -> list:
     """'top20' -> hacme gore ilk 20; 'top30_alt' -> BTC/ETH haric ilk 30. Doner: ["BTC", "ETH", ...]."""
-    m = re.fullmatch(r"top(\d{1,3})(_alt)?", str(tanim).strip().lower())
+    m = TOP_KALIBI.fullmatch(str(tanim).strip().lower())
     if not m:
         raise ValueError("tanim 'top20' ya da 'top30_alt' gibi olmali")
     n, alt = int(m.group(1)), bool(m.group(2))
-    return [x["coin"] for x in coin_listesi() if not (alt and x["coin"] in ("BTC", "ETH"))][:n]
+    return [x["coin"] for x in coin_listesi(kaynak=kaynak) if not (alt and x["coin"] in ("BTC", "ETH"))][:n]

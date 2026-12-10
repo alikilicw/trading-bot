@@ -54,6 +54,7 @@ def ozet(isl: pd.DataFrame, egri: pd.DataFrame, bas_bakiye: float, bas_t: int, s
         "Funding": isl["funding"].astype(float).sum(),
         "Gunluk islem": n / gun,
         "Ort. sure (saat)": isl["sure_saat"].astype(float).mean(),
+        "Ort. MFE (ATR)": pd.to_numeric(isl["mfe_atr"], errors="coerce").mean(),   # islem icinde gorulen en iyi kar
         "LONG / SHORT": f"{(isl['yon'] == 'LONG').sum()} / {(isl['yon'] == 'SHORT').sum()}",
     })
     return o
@@ -166,7 +167,8 @@ def _ozet_html(sonuc) -> str:
 
 def _bot_html(sonuc, renk) -> str:
     isl, egri = sonuc["islemler"], sonuc["egri"]
-    alt = f"{sonuc['strateji']} v{sonuc['strateji_surum']} &middot; {sonuc['tf']} &middot; calistirma #{sonuc['id']}"
+    alt = (f"{sonuc['mod']} &middot; {sonuc['strateji']} v{sonuc['strateji_surum']} &middot; {sonuc['tf']} "
+           f"&middot; calistirma #{sonuc['id']}")
     h = [f"<section><h2>{_html.escape(sonuc['baslik'])} <small>{_html.escape(alt)}</small></h2>",
          _ozet_html(sonuc), "<h3>Bakiye</h3>",
          _svg([(sonuc["baslik"], egri["t"].to_numpy(), egri["v"].to_numpy(), renk)])]
@@ -218,8 +220,8 @@ def html_rapor(sonuclar: list, baslik: str, yol: str = None) -> str:
          f"<h1>{_html.escape(baslik)}</h1>"]
     for i, so in enumerate(sonuclar):
         h.append(_bot_html(so, CIZGI[i % len(CIZGI)]))
-    h.append("<p class='bos' style='margin-top:40px'>K/Z ve komisyon demo borsadaki gercek islemlerden alinir. "
-             "Funding dahil degildir.</p></body></html>")
+    h.append("<p class='bos' style='margin-top:40px'>Demo: K/Z ve komisyon demo borsadaki gercek islemlerden alinir. "
+             "Paper: sanal islemler; komisyon ve kayma ayarlardaki tahminlerle. Funding dahil degildir.</p></body></html>")
     metin = "".join(h)
     if yol:
         with open(yol, "w", encoding="utf-8") as f:
@@ -242,7 +244,8 @@ def calistirma_sonucu(cid: int):
     isl["sembol"] = isl["sembol"].map(lambda x: coin(str(x)))
     b = int(c["baslangic"])
     s = int(c["bitis"] or (egri["t"].max() if len(egri) else db.simdi()))
-    return {"id": cid, "baslik": c["bot_ad"], "strateji": c["strateji"], "strateji_surum": c["strateji_surum"],
+    return {"id": cid, "baslik": c["bot_ad"], "mod": c.get("mod") or "demo",
+            "strateji": c["strateji"], "strateji_surum": c["strateji_surum"],
             "tf": (ayarlar.get("strateji_degerleri") or {}).get("zaman_dilimi", ""),
             "butce": float((ayarlar.get("bot_ayar") or {}).get("baslangic_bakiye") or 1000),
             "islemler": isl, "egri": egri, "kos_bas": b, "kos_son": max(s, b + 1), "ayarlar": ayarlar}

@@ -6,7 +6,8 @@ Tablolar:
   stratejiler         strateji parametre degerleri (kod stratejiler/<ad>.py'de) ve surum
   strateji_surumleri  her onayli degisiklik: degerler + neyin degistigi
   botlar              stratejiden uretilen, parametreleri serbestce degistirilebilen kopyalar
-  calistirmalar       bir botun her baslatilisi; o anki ayarlarin tam kopyasi (snapshot)
+  calistirmalar       bir botun her baslatilisi; o anki ayarlarin tam kopyasi (snapshot), mod (demo | paper),
+                      acik pozisyonlar (motor yeniden baslayinca devam icin)
   islemler, bakiye    calistirmaya bagli kayitlar
   loglar              motor loglari (calistirma_id NULL = sistem)
   komutlar            panel -> motor istekleri (baslat / durdur)"""
@@ -23,7 +24,7 @@ AKTIF_DURUMLAR = ("baslatiliyor", "calisiyor", "durduruluyor")
 
 ISLEM_SUTUNLARI = ["sembol", "yon", "giris_zamani", "cikis_zamani", "giris", "cikis", "adet", "notional",
                    "kaldirac", "sl", "tp", "trail_baslangic", "trail_pct", "atr", "neden", "brut_kz", "komisyon",
-                   "funding", "net", "risk", "r", "sure_saat", "rejim", "oynaklik", "giris_t", "cikis_t"]
+                   "funding", "net", "risk", "r", "sure_saat", "rejim", "oynaklik", "giris_t", "cikis_t", "mfe_atr"]
 
 SEMA = f"""
 CREATE TABLE IF NOT EXISTS ayarlar(anahtar TEXT PRIMARY KEY, deger TEXT NOT NULL);
@@ -54,6 +55,11 @@ CREATE TABLE IF NOT EXISTS komutlar(
   id INTEGER PRIMARY KEY, tur TEXT NOT NULL, calistirma_id INTEGER, veri TEXT, zaman INTEGER NOT NULL,
   durum TEXT NOT NULL DEFAULT 'bekliyor');
 """
+# Sonradan eklenen sutunlar: eski veritabanina ALTER TABLE ile eklenir
+EK_SUTUNLAR = {
+    "calistirmalar": [("mod", "TEXT NOT NULL DEFAULT 'demo'"), ("pozisyonlar", "TEXT")],
+    "islemler": [("mfe_atr", "REAL")],
+}
 
 _yerel = threading.local()
 _sema_kilit = threading.Lock()
@@ -78,9 +84,21 @@ def baglanti() -> sqlite3.Connection:
         with _sema_kilit:
             if not _sema_hazir:
                 c.executescript(SEMA)
+                _sutunlari_tamamla(c)
                 _sema_hazir = True
         _yerel.c = c
     return c
+
+
+def _sutunlari_tamamla(c):
+    for tablo, sutunlar in EK_SUTUNLAR.items():
+        var = {r[1] for r in c.execute(f"PRAGMA table_info({tablo})")}
+        for ad, tip in sutunlar:
+            if ad not in var:
+                try:
+                    c.execute(f"ALTER TABLE {tablo} ADD COLUMN {ad} {tip}")
+                except sqlite3.OperationalError:     # diger surec (panel / motor) ayni anda ekledi
+                    pass
 
 
 class islem:
@@ -180,6 +198,20 @@ def calistirma_durum(cid, durum, neden=None, bitti=False):
 def islem_ekle(cid, rec: dict):
     calistir(f"INSERT INTO islemler(calistirma_id, {', '.join(ISLEM_SUTUNLARI)}) "
              f"VALUES(?, {', '.join('?' * len(ISLEM_SUTUNLARI))})", cid, *[rec.get(k) for k in ISLEM_SUTUNLARI])
+
+
+def islemler(cid) -> list:
+    return satirlar(f"SELECT {', '.join(ISLEM_SUTUNLARI)} FROM islemler WHERE calistirma_id=? ORDER BY cikis_t", cid)
+
+
+def pozisyon_yaz(cid, pozlar: dict):
+    """Calistirmanin acik pozisyonlari (sembol -> pozisyon alanlari)."""
+    calistir("UPDATE calistirmalar SET pozisyonlar=? WHERE id=?", j(pozlar), cid)
+
+
+def calistirma_coinler(cid, coinler: list):
+    """Dinamik coin listesi yenilenince (coin kilidi bu listeye bakar)."""
+    calistir("UPDATE calistirmalar SET coinler=? WHERE id=?", j(coinler), cid)
 
 
 def bakiye_ekle(cid, t, ozvarlik):

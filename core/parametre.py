@@ -3,12 +3,14 @@
 STRATEJI: stratejiler/<ad>.py (sinyal kodu + parametre tanimlari). Parametre DEGERLERI SQLite'ta (stratejiler tablosu).
   Her degisiklik ONAY ister ve yeni surum olarak kaydedilir (strateji_surumleri).
 BOT: bir stratejiden uretilen kopya. Stratejinin tum parametreleri kopyalanir, botta serbestce (onaysiz) degisir.
-  Ayrica sadece bota ait ayarlar vardir: coinler, butce, maks. kaldirac, margin modu.
+  Ayrica sadece bota ait ayarlar vardir: mod (demo | paper), fiyat kaynagi, coinler, butce, maks. kaldirac, margin modu.
   Calisan bota yapilan degisiklik yeniden baslatinca gecerli olur.
 
 Parametreler kategorilere ayrilir (KATEGORILER). Motorun parametreleri (MOTOR_PARAMETRELERI) her stratejide vardir;
 strateji dosyasi VARSAYILANLAR ile bunlarin varsayilanini degistirir, PARAMETRELER ile kendi parametrelerini ekler."""
+import hashlib
 import importlib
+import importlib.util
 import os
 import re
 import sys
@@ -17,7 +19,7 @@ from typing import Optional
 
 from . import db
 from .motor import BotAyarlari
-from .veri import KOK, TF_MS
+from .veri import KOK, TF_MS, TOP_KALIBI
 
 STRATEJI_KLASORU = os.path.join(KOK, "stratejiler")
 AD_KALIBI = re.compile(r"^[a-z][a-z0-9_]{1,30}$")
@@ -36,8 +38,8 @@ KATEGORILER = {                       # sira paneldeki siradir
 
 @dataclass
 class Param:
-    """Bir parametre. Tip varsayilandan anlasilir (int, float, bool, str); varsayilan None ise `tip` verilmeli.
-    bos_olabilir=True: bos birakilabilir (None = kapali)."""
+    """Bir parametre. Tip varsayilandan anlasilir (int, float, bool, str, liste); varsayilan None ise ya da ozel
+    tipse (kademe: [[tetik, sl], ...]) `tip_` verilmeli. bos_olabilir=True: bos birakilabilir (None = kapali)."""
     varsayilan: object
     min: Optional[float] = None
     max: Optional[float] = None
@@ -76,12 +78,19 @@ MOTOR_PARAMETRELERI = dict([
     _P("bilesik", "risk", "Bileşik büyüme", "Açık: risk güncel bakiyeye göre. Kapalı: bütçeye göre"),
     _P("gunluk_zarar_limiti", "risk", "Günlük zarar limiti %", "Dolunca o gün (UTC) yeni pozisyon açılmaz. Boş = kapalı",
        0.1, 100, 0.5, tip="float", bos=True),
+    _P("fren_zarar_serisi", "risk", "Zarar freni (seri)",
+       "Üst üste bu kadar zararlı işlemden sonra yeni pozisyon açma. Boş = kapalı", 1, 1000, 1, tip="int", bos=True),
+    _P("fren_saat", "risk", "Fren süresi (saat)", "Zarar freni devreye girince bu kadar saat yeni pozisyon yok",
+       0.1, 10000, 0.5),
     _P("atr_periyot", "cikis", "ATR periyodu", "SL / TP / trailing mesafelerinin ölçüsü", 2, 500, 1),
     _P("sl_atr", "cikis", "Stop (ATR)", "Girişin kaç ATR aleyhine stop", 0.05, 50, 0.1),
     _P("min_sl_yuzde", "cikis", "Min. stop %", "Stop mesafesi en az", 0.01, 50, 0.05),
     _P("maks_sl_yuzde", "cikis", "Maks. stop %", "Stop mesafesi en fazla", 0.01, 90, 0.1),
     _P("tp_atr", "cikis", "Take profit (ATR)", "0 = TP yok, sadece trailing", 0, 100, 0.1),
     _P("tp_limit", "cikis", "TP limit emir", "Açık: TP maker komisyonuyla, kaymasız"),
+    _P("stop_kademeleri", "cikis", "Kademeli stop (ATR)",
+       "tetik:SL çiftleri, ör. 1:0, 2:1 → kâr 1 ATR olunca SL başa baş (maliyet dahil), 2 ATR olunca +1 ATR kâra. "
+       "Boş = kapalı. Son aşama trailing", tip="kademe"),
     _P("trail_baslangic_atr", "cikis", "Trailing başlangıcı (ATR)", "Kâr bu kadar ATR olunca başlar", 0, 100, 0.1),
     _P("trail_mesafe_atr", "cikis", "Trailing mesafesi (ATR)",
        "En iyi fiyattan bu kadar geri gelince kapatır (borsa sınırı %0.1-5)", 0.01, 100, 0.1),
@@ -92,8 +101,16 @@ MOTOR_PARAMETRELERI = dict([
 
 # Sadece botta olan ayarlar (stratejide yok)
 BOT_PARAMETRELERI = {
-    "coinler": Param([], aciklama="Botun işlem yapacağı coinler. Çalışan başka bir botta olan coin kullanılamaz",
+    "mod": Param(_V.mod, aciklama="demo: demo.binance.com hesabında gerçek emir. paper: sanal işlem, emir yok "
+                 "(coin kilidi yok, API anahtarı gerekmez)", secenekler=["demo", "paper"], kategori="bot", etiket="Mod"),
+    "fiyat_kaynagi": Param(_V.fiyat_kaynagi, aciklama="Sadece paper: fiyatlar gerçek Binance'ten mi, demo borsadan mı",
+                           secenekler=["gercek", "demo"], kategori="bot", etiket="Fiyat kaynağı (paper)"),
+    "coinler": Param([], aciklama="Botun işlem yapacağı coinler. Çalışan başka bir demo botta olan coin kullanılamaz "
+                     "(paper botlarda kilit yok)",
                      kategori="bot", etiket="Coinler", tip_="liste"),
+    "coin_tanimi": Param(_V.coin_tanimi, aciklama="top20, top30_alt gibi (BTC/ETH hariç: _alt). Doluysa coin listesi "
+                         "başlatınca ve sonra her gün hacme göre yeniden seçilir, Coinler alanı kullanılmaz. Boş = Coinler",
+                         kategori="bot", etiket="Dinamik coin listesi"),
     "baslangic_bakiye": Param(_V.baslangic_bakiye, 10, 1e9, 50, "Botun demo hesaptaki sanal bakiyesi; risk buna göre",
                               kategori="bot", etiket="Bütçe (USDT)"),
     "maks_kaldirac": Param(_V.maks_kaldirac, 1, 125, 1, "Üst sınır; likidasyon her zaman stoptan en az 2 kat uzakta "
@@ -111,6 +128,8 @@ class Hata(ValueError):
 def cevir(prm: Param, deger, ad: str):
     """Panelden / JSON'dan gelen degeri tipine cevirir, sinirlari kontrol eder. Hata: Hata(mesaj)."""
     tip = prm.tip
+    if tip == "kademe":
+        return _kademe_cevir(deger, ad)
     if prm.bos_olabilir and (deger is None or (isinstance(deger, str) and not deger.strip())):
         return None
     if tip == "bool":
@@ -146,6 +165,35 @@ def cevir(prm: Param, deger, ad: str):
     return v
 
 
+def _kademe_cevir(deger, ad) -> list:
+    """'1:0, 2:1' ya da [[1, 0], [2, 1]] -> [[1.0, 0.0], [2.0, 1.0]] (tetige gore sirali). Bos -> []."""
+    if deger is None:
+        return []
+    if isinstance(deger, str):
+        deger = [x.split(":") for x in re.split(r"[,;\s]+", deger.strip()) if x]
+    try:
+        ciftler = sorted([float(t), float(sl)] for t, sl in deger)
+    except (TypeError, ValueError):
+        raise Hata(f"{ad}: 'tetik:SL' çiftleri olmalı, ör. 1:0, 2:1")
+    for i, (tetik, sl) in enumerate(ciftler):
+        if tetik <= 0 or sl >= tetik:
+            raise Hata(f"{ad}: her kademede tetik 0'dan büyük, SL tetikten küçük olmalı ({tetik:g}:{sl:g})")
+        if i and (tetik == ciftler[i - 1][0] or sl <= ciftler[i - 1][1]):
+            raise Hata(f"{ad}: kademelerde tetik ve SL artmalı")
+    return ciftler
+
+
+def uyarilar(degerler: dict) -> list:
+    """Kaydi engellemeyen ama muhtemelen istenmeyen ayarlar (panelde gosterilir)."""
+    out = []
+    trail = degerler.get("trail_baslangic_atr")
+    gec = [t for t, _ in degerler.get("stop_kademeleri") or [] if trail is not None and t >= trail]
+    if gec:
+        out.append(f"Kademeli stop: {', '.join(f'{t:g}' for t in gec)} ATR tetiği trailing başlangıcından ({trail:g} ATR) "
+                   f"küçük değil; bu bölgede trailing zaten kârı koruyor.")
+    return out
+
+
 def esit(a, b) -> bool:
     if isinstance(a, (int, float)) and isinstance(b, (int, float)) and not isinstance(a, bool) and not isinstance(b, bool):
         return abs(float(a) - float(b)) < 1e-12
@@ -175,6 +223,10 @@ def dogrula(tanimlar: dict, degerler: dict, taban: dict, kismi=True):
             temiz[k] = cevir(prm, v, prm.etiket or k)
         except Hata as e:
             hatalar.append(str(e))
+    if temiz.get("coin_tanimi"):
+        temiz["coin_tanimi"] = temiz["coin_tanimi"].lower()
+        if not TOP_KALIBI.fullmatch(temiz["coin_tanimi"]):
+            hatalar.append("Dinamik coin listesi 'top20' ya da 'top30_alt' gibi olmalı")
     if "min_sl_yuzde" in temiz and "maks_sl_yuzde" in temiz and temiz["min_sl_yuzde"] > temiz["maks_sl_yuzde"]:
         hatalar.append("Min. stop %, maks. stop %'den büyük olamaz")
     return temiz, hatalar
@@ -210,10 +262,19 @@ class StratejiPaketi:
         return self.modul.sinyaller(df, ust, ayar)
 
 
-def _modul(ad: str, yeniden: bool):
+def _yol(ad: str) -> str:
+    return os.path.join(STRATEJI_KLASORU, f"{ad}.py")
+
+
+def _modul(ad: str, yeniden: bool, kopya: bool):
     isim = f"stratejiler.{ad}"
     if KOK not in sys.path:
         sys.path.insert(0, KOK)
+    if kopya:             # calisan bot icin ayri kopya: dosya sonra degisir / yeniden yuklenirse bu bot etkilenmez
+        spec = importlib.util.spec_from_file_location(isim, _yol(ad))
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        return m
     if yeniden and isim in sys.modules:
         return importlib.reload(sys.modules[isim])
     return importlib.import_module(isim)
@@ -226,10 +287,17 @@ def strateji_adlari() -> list:
                   if f.endswith(".py") and not f.startswith("_") and AD_KALIBI.match(f[:-3]))
 
 
-def strateji_yukle(ad: str, yeniden: bool = False) -> StratejiPaketi:
+def kod_ozeti(ad: str) -> str:
+    """Strateji dosyasinin kisa ozeti (calistirma kaydina yazilir: hangi kodla calistigi raporda gorunur)."""
+    with open(_yol(ad), "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()[:12]
+
+
+def strateji_yukle(ad: str, yeniden: bool = False, kopya: bool = False) -> StratejiPaketi:
+    """yeniden: dosyadaki guncel kodu yukle (panel). kopya: sadece bu cagirana ait ayri modul (calisan bot)."""
     if ad not in strateji_adlari():
         raise Hata(f"strateji bulunamadi: {ad}")
-    m = _modul(ad, yeniden)
+    m = _modul(ad, yeniden, kopya)
     if not hasattr(m, "sinyaller"):
         raise ValueError(f"{ad}: sinyaller() tanimli olmali")
     paket = StratejiPaketi(ad, m)

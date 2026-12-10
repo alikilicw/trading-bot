@@ -33,7 +33,8 @@ def liste():
     print("\nBotlar:")
     for b in P.botlar():
         a = aktif.get(b["id"])
-        print(f"  {b['ad']:<20} {b['strateji']} v{b['strateji_surum']:<4} {len(b['bot_ayar'].get('coinler') or []):>3} coin"
+        coinler = b["bot_ayar"].get("coin_tanimi") or f"{len(b['bot_ayar'].get('coinler') or [])} coin"
+        print(f"  {b['ad']:<20} {b['bot_ayar'].get('mod', 'demo'):<6} {b['strateji']} v{b['strateji_surum']:<4} {coinler:>9}"
               f"  {a['durum'] + ' (#' + str(a['id']) + ')' if a else ''}")
     m = db.motor_durumu()
     print(f"\nMotor: {'calisiyor (pid ' + str(m.get('pid')) + ')' if m['canli'] else 'calismiyor'}")

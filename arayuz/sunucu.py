@@ -77,7 +77,7 @@ def hesap_durumu():
     try:
         ex = _demo_ex()
         bal = (ex.fetch_balance().get("USDT") or {})
-        sahip = {c: a["bot_ad"] for a in db.aktif_calistirmalar() for c in a["coinler"]}
+        sahip = {c: a["bot_ad"] for a in db.aktif_calistirmalar() if a["mod"] == "demo" for c in a["coinler"]}
         poz = []
         for p in ex.fetch_positions():
             if float(p.get("contracts") or 0) > 0:
@@ -127,33 +127,37 @@ def strateji_detay(ad):
     k = P.strateji_kaydi(pk)
     return {"ad": ad, "aciklama": pk.aciklama, "surum": k["surum"], "guncelleme": k["guncelleme"],
             "alanlar": P.alan_listesi(pk.tanimlar, k["degerler"]), "surumler": P.strateji_surumleri(ad),
+            "uyarilar": P.uyarilar(k["degerler"]),
             "botlar": [{"id": b["id"], "ad": b["ad"], "strateji_surum": b["strateji_surum"]}
                        for b in P.botlar() if b["strateji"] == ad],
             "bot_coin_onerisi": pk.bot_varsayilan_coinler}
 
 
-def _coin_tanimi_coz(tanim):
+def _coin_tanimi_coz(tanim, kaynak="demo"):
     if isinstance(tanim, list):
         return tanim
     if not tanim:
         return []
     from core.veri import top_coinler
     try:
-        return top_coinler(str(tanim))
+        return top_coinler(str(tanim), kaynak)
     except ValueError as e:
         raise Hata(str(e))
     except Exception as e:
         raise Hata(f"Coin listesi alinamadi (Binance): {str(e)[:150]}")
 
 
-def coin_secenekleri(yenile=False):
-    """Coin secici icin: demo'da islem gorebilen coinler (gercek hacme gore) + hangi botlarda kullanildiklari."""
+def coin_secenekleri(yenile=False, kaynak="demo"):
+    """Coin secici icin: kaynakta islem gorebilen coinler (gercek hacme gore) + hangi botlarda kullanildiklari.
+    'calisiyor': coin kilidi olan (calisan demo) bot."""
     from core.veri import coin_listesi
+    if kaynak not in ("demo", "gercek"):
+        raise Hata("kaynak demo ya da gercek olmali")
     try:
-        liste = coin_listesi(yenile)
+        liste = coin_listesi(yenile, kaynak)
     except Exception as e:
         raise Hata(f"Coin listesi alinamadi (Binance): {str(e)[:150]}")
-    aktif = {a["bot_id"] for a in db.aktif_calistirmalar()}
+    aktif = {a["bot_id"] for a in db.aktif_calistirmalar() if a["mod"] == "demo"}
     kullanan = {}
     for b in P.botlar():
         for c in b["bot_ayar"].get("coinler") or []:
@@ -180,9 +184,10 @@ def bot_listesi():
     for b in P.botlar():
         a = aktif.get(b["id"])
         out.append({"id": b["id"], "ad": b["ad"], "strateji": b["strateji"], "strateji_surum": b["strateji_surum"],
-                    "strateji_guncel_surum": surumler.get(b["strateji"]),
+                    "strateji_guncel_surum": surumler.get(b["strateji"]), "mod": b["bot_ayar"].get("mod", "demo"),
                     "zaman_dilimi": b["degerler"].get("zaman_dilimi"),
                     "coin_sayisi": len(b["bot_ayar"].get("coinler") or []),
+                    "coin_tanimi": b["bot_ayar"].get("coin_tanimi") or "",
                     "durum": a["durum"] if a else None, "calistirma_id": a["id"] if a else None})
     return out
 
@@ -190,7 +195,7 @@ def bot_listesi():
 def calistirma_listesi(bot_id=None, limit=200):
     kosul, a = ("WHERE c.bot_id=?", (bot_id,)) if bot_id is not None else ("", ())
     return db.satirlar(f"""SELECT c.id, c.bot_id, c.bot_ad, c.strateji, c.strateji_surum, c.durum, c.baslangic,
-        c.bitis, c.neden, c.coinler, COUNT(i.id) AS islem, COALESCE(SUM(i.net), 0) AS net
+        c.bitis, c.neden, c.coinler, c.mod, COUNT(i.id) AS islem, COALESCE(SUM(i.net), 0) AS net
         FROM calistirmalar c LEFT JOIN islemler i ON i.calistirma_id=c.id {kosul}
         GROUP BY c.id ORDER BY c.id DESC LIMIT ?""", *a, limit)
 
@@ -209,6 +214,7 @@ def bot_detay(bot_id):
         calisma = {"id": a["id"], "durum": a["durum"], "baslangic": a["baslangic"], "bekleyen": bekleyen}
     return {"id": b["id"], "ad": b["ad"], "strateji": b["strateji"], "strateji_surum": b["strateji_surum"],
             "strateji_guncel_surum": sk["surum"], "strateji_aciklama": pk.aciklama,
+            "mod": ba["mod"], "kaynak": _kaynak(ba), "uyarilar": P.uyarilar(deg),
             "olusturma": b["olusturma"], "guncelleme": b["guncelleme"],
             "alanlar": P.alan_listesi(pk.tanimlar, deg, sk["degerler"]),
             "bot_alanlar": P.alan_listesi(P.BOT_PARAMETRELERI, ba),
@@ -217,21 +223,30 @@ def bot_detay(bot_id):
             "json": {"bot": b["ad"], "strateji": b["strateji"], "strateji_degerleri": deg, "bot_ayar": ba}}
 
 
+def _kaynak(ba) -> str:
+    """Botun fiyat kaynagi: demo bot her zaman demo borsada."""
+    return ba["fiyat_kaynagi"] if ba["mod"] == "paper" else "demo"
+
+
 def bot_baslat(bot_id, onay: bool):
     b = _bot(bot_id)
     pk = _paket(b["strateji"])
     deg, ba = P.bot_tam(b, pk)
-    coinler = ba.get("coinler") or []
+    paper = ba["mod"] == "paper"
+    coinler = _coin_tanimi_coz(ba["coin_tanimi"], _kaynak(ba)) if ba["coin_tanimi"] else (ba.get("coinler") or [])
     if not coinler:
         raise Hata("Bota coin atanmamış. Önce coin listesini doldur ve kaydet.")
-    if not _anahtarlar_var():
+    if not paper and not _anahtarlar_var():
         raise Hata(".env dosyasinda BINANCE_FUTURES_KEY / BINANCE_FUTURES_SECRET yok")
 
     def cakismalar(aktif):
+        """Coin kilidi sadece calisan demo botlar arasinda."""
         out = []
         for a in aktif:
             if a["bot_id"] == b["id"]:
                 raise Hata("Bu bot zaten çalışıyor.")
+            if paper or a["mod"] == "paper":
+                continue
             ortak = sorted(set(a["coinler"]) & set(coinler))
             if ortak:
                 out.append(f"'{a['bot_ad']}' botu şu coinlerde çalışıyor: {', '.join(ortak)}")
@@ -242,14 +257,13 @@ def bot_baslat(bot_id, onay: bool):
         raise Hata("Başlatılamadı. " + " | ".join(engel) + ". Bu coinleri bottan çıkar ya da diğer botu durdur.", 409)
     if not onay:
         uyarilar = []
-        aktif = db.aktif_calistirmalar()
+        aktif = [a for a in db.aktif_calistirmalar() if a["mod"] == "demo"]
         toplam = ba["baslangic_bakiye"] + sum(
-            float((db.oku_json(db.satir("SELECT ayarlar FROM calistirmalar WHERE id=?", a["id"])["ayarlar"], {})
-                   .get("bot_ayar") or {}).get("baslangic_bakiye") or 0) for a in aktif)
-        h = hesap_durumu()
+            float((db.oku_json(a["ayarlar"], {}).get("bot_ayar") or {}).get("baslangic_bakiye") or 0) for a in aktif)
+        h = {} if paper else hesap_durumu()
         if h.get("hata"):
             uyarilar.append(f"Hesap bakiyesi kontrol edilemedi: {h['hata']}")
-        elif toplam > h["toplam"]:
+        elif not paper and toplam > h["toplam"]:
             uyarilar.append(f"Çalışan botların bütçe toplamı ({toplam:,.0f}$) hesap bakiyesini ({h['toplam']:,.0f}$) "
                             f"aşıyor. Botlar marjin için birbirleriyle yarışabilir.")
         if not db.motor_durumu()["canli"]:
@@ -260,10 +274,10 @@ def bot_baslat(bot_id, onay: bool):
         engel = cakismalar(db.aktif_calistirmalar(c))
         if engel:
             raise Hata("Başlatılamadı. " + " | ".join(engel), 409)
-        snap = {"strateji_degerleri": deg, "bot_ayar": ba}
-        cid = c.execute("INSERT INTO calistirmalar(bot_id, bot_ad, strateji, strateji_surum, ayarlar, coinler, durum, "
-                        "baslangic) VALUES(?,?,?,?,?,?, 'baslatiliyor', ?)",
-                        (b["id"], b["ad"], b["strateji"], b["strateji_surum"], db.j(snap), db.j(coinler),
+        snap = {"strateji_degerleri": deg, "bot_ayar": ba, "kod": P.kod_ozeti(b["strateji"])}
+        cid = c.execute("INSERT INTO calistirmalar(bot_id, bot_ad, strateji, strateji_surum, ayarlar, coinler, mod, "
+                        "durum, baslangic) VALUES(?,?,?,?,?,?,?, 'baslatiliyor', ?)",
+                        (b["id"], b["ad"], b["strateji"], b["strateji_surum"], db.j(snap), db.j(coinler), ba["mod"],
                          db.simdi())).lastrowid
         db.komut_ekle("baslat", cid, c=c)
     motor_baslat()
@@ -278,7 +292,8 @@ def calistirma_durdur(cid, pozisyonlar):
         if not db.motor_durumu()["canli"]:
             c.execute("UPDATE calistirmalar SET durum='kesildi', bitis=?, neden='motor calismiyordu' WHERE id=?",
                       (db.simdi(), cid))
-            return {"tamam": True, "not": "Motor çalışmıyordu; kayıt kapatıldı. Açık pozisyon varsa Hesap sekmesinden bak."}
+            return {"tamam": True, "not": "Motor çalışmıyordu; kayıt kapatıldı (motor açılınca devam etmez). "
+                                          "Açık demo pozisyonu varsa Hesap sekmesinden bak."}
         c.execute("UPDATE calistirmalar SET durum='durduruluyor' WHERE id=?", (cid,))
         db.komut_ekle("durdur", cid, {"pozisyonlar": "kapat" if pozisyonlar == "kapat" else "birak"}, c=c)
     return {"tamam": True}
@@ -459,7 +474,7 @@ class Istek(BaseHTTPRequestHandler):
             if p == ["hesap"]:
                 return self._json(hesap_durumu())
             if p == ["coinler"]:
-                return self._json(coin_secenekleri(q("yenile") == "1"))
+                return self._json(coin_secenekleri(q("yenile") == "1", q("kaynak", "demo")))
             if p == ["genel"]:
                 return self._json(genel_durum())
         else:
@@ -552,8 +567,7 @@ class Istek(BaseHTTPRequestHandler):
 
 def calistir(host: str, port: int, sifre: str):
     s = Sunucu((host, port), sifre)
-    if _anahtarlar_var():
-        motor_baslat()
+    motor_baslat()            # onceki calisan botlar motorla devam eder (anahtarsiz motor da calisir: paper)
     print(f"Panel calisiyor: http://{'localhost' if host in ('127.0.0.1', '0.0.0.0') else host}:{port}  "
           f"(durdurmak icin Ctrl+C)", flush=True)
     try:

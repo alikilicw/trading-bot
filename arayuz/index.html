@@ -136,7 +136,7 @@ details summary{cursor:pointer;color:var(--ana);margin-bottom:10px}
 const $ = s => document.querySelector(s);
 const $$ = s => document.querySelectorAll(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const S = {sekme: "botlar", kat: {}, tf: [], botlar: [], secBot: null, secStr: null, secCal: null, logId: null, logSon: 0, jsonAcik: false};
+const S = {sekme: "botlar", kat: {}, tf: [], botlar: [], secBot: null, secStr: null, secCal: null, logId: null, logSon: 0, jsonAcik: false, coinVeri: {}};
 const DURUM = {baslatiliyor: "Başlatılıyor", calisiyor: "Çalışıyor", durduruluyor: "Durduruluyor", durdu: "Durdu", hata: "Hata", kesildi: "Kesildi"};
 const AKTIF = ["baslatiliyor", "calisiyor", "durduruluyor"];
 
@@ -170,9 +170,11 @@ function modalKapat() { $("#modal").style.display = "none"; }
 $("#modal").addEventListener("click", e => { if (e.target.id === "modal") modalKapat(); });
 const zaman = ms => ms ? new Date(ms).toLocaleString("tr-TR", {day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit"}) : "-";
 const sure = (a, b) => { const s = Math.max(0, Math.round(((b || Date.now()) - a) / 1000)); return s < 60 ? s + " sn" : s < 3600 ? Math.round(s / 60) + " dk" : s < 172800 ? (s / 3600).toFixed(1) + " sa" : (s / 86400).toFixed(1) + " gün"; };
-const fmt = v => v === null || v === undefined || v === "" ? "boş" : Array.isArray(v) ? (v.join(", ") || "boş") : typeof v === "boolean" ? (v ? "açık" : "kapalı") : String(v);
+const kademeYaz = v => (v || []).map(x => x.join(":")).join(", ");
+const fmt = v => v === null || v === undefined || v === "" ? "boş" : Array.isArray(v) ? ((Array.isArray(v[0]) ? kademeYaz(v) : v.join(", ")) || "boş") : typeof v === "boolean" ? (v ? "açık" : "kapalı") : String(v);
 const para = (v, d = 2) => Number(v || 0).toLocaleString("tr-TR", {minimumFractionDigits: d, maximumFractionDigits: d});
 const rozet = d => `<span class="rozet ${d}">${DURUM[d] || d}</span>`;
+const paperRozet = m => m === "paper" ? ' <span class="rozet" title="Sanal işlem, emir yok">paper</span>' : "";
 
 /* ---------------- giris / sekmeler ---------------- */
 function girisGoster() { $("#giris").style.display = "flex"; $("#sifre").focus(); }
@@ -200,6 +202,7 @@ function alanHtml(f, on, opt = {}) {
   const id = `${on}_${f.ad}`; let inp;
   if (f.tip === "bool") inp = `<label class="anahtar"><input type="checkbox" id="${id}" ${f.deger ? "checked" : ""}> açık</label>`;
   else if (f.secenekler) inp = `<select id="${id}">${f.secenekler.map(s => `<option ${String(s) === String(f.deger) ? "selected" : ""}>${esc(s)}</option>`).join("")}</select>`;
+  else if (f.tip === "kademe") inp = `<input type="text" id="${id}" value="${esc(kademeYaz(f.deger))}" placeholder="ör. 1:0, 2:1 (boş = kapalı)">`;
   else if (f.tip === "liste") inp = `<div class="cs" data-cs="${id}"></div><input type="hidden" id="${id}" value="${esc((f.deger || []).join(","))}">`;
   else if (f.tip === "int" || f.tip === "float") inp = `<input type="number" id="${id}" value="${f.deger ?? ""}" step="${f.adim ?? "any"}" ${f.min != null ? `min="${f.min}"` : ""} ${f.max != null ? `max="${f.max}"` : ""} ${f.bos_olabilir ? 'placeholder="boş = kapalı"' : ""}>`;
   else inp = `<input type="text" id="${id}" value="${esc(f.deger ?? "")}">`;
@@ -236,14 +239,15 @@ function jsonKopyalaBtn(btn, ta) { btn.onclick = async () => { try { await navig
 
 /* ---------------- coin secici ----------------
    Gizli input (#id) virgullu listeyi tutar (formOku onu okur). Liste ilk tiklamada Binance'ten gelir (5 dk sunucu onbellegi).
-   botId: bu botun kendi coinleri "baska botta" sayilmaz. oneri: "top30_alt" gibi; liste gelince bos secimi doldurur. */
+   botId: bu botun kendi coinleri "baska botta" sayilmaz. oneri: "top30_alt" gibi; liste gelince bos secimi doldurur.
+   kaynak: "demo" (demo borsada olan coinler) | "gercek". kilit=false (paper bot): calisan botlar cakisma sayilmaz. */
 const TOPLAR = ["top5", "top10", "top20", "top30", "top50", "top10_alt", "top20_alt", "top30_alt", "top50_alt"];
-async function coinVerisi(yenile) {
-  if (!S.coinVeri || yenile) S.coinVeri = await api(`/api/coinler${yenile ? "?yenile=1" : ""}`);
-  return S.coinVeri;
+async function coinVerisi(yenile, kaynak = "demo") {
+  if (!S.coinVeri[kaynak] || yenile) S.coinVeri[kaynak] = await api(`/api/coinler?kaynak=${kaynak}${yenile ? "&yenile=1" : ""}`);
+  return S.coinVeri[kaynak];
 }
 const hacimYaz = v => v >= 1e9 ? (v / 1e9).toFixed(1) + " Mr$" : v >= 1e6 ? (v / 1e6).toFixed(1) + " Mn$" : v >= 1e3 ? (v / 1e3).toFixed(0) + " B$" : Math.round(v) + " $";
-function coinSecici(id, botId, oneri) {
+function coinSecici(id, botId, oneri, kaynak = "demo", kilit = true) {
   const kap = document.querySelector(`[data-cs="${id}"]`), gizli = $("#" + id); if (!kap) return;
   let secili = gizli.value.split(",").filter(Boolean), veri = null, odak = 0;
   kap.innerHTML = `<div class="cs-secili"></div><div class="cs-arac"><input type="text" class="tam" placeholder="Coin ara ve ekle (tıkla: Binance listesi)" autocomplete="off">
@@ -251,7 +255,7 @@ function coinSecici(id, botId, oneri) {
     <button type="button" class="btn kucuk">Temizle</button><span class="kucuk mut"></span></div><div class="cs-liste gizli"></div>`;
   const kutu = kap.querySelector(".cs-secili"), ara = kap.querySelector("input"), sec = kap.querySelector("select"),
     temizle = kap.querySelector("button"), sayac = kap.querySelector("span.mut"), liste = kap.querySelector(".cs-liste");
-  const baskalari = c => (veri?.kullanan[c] || []).filter(x => x.id !== botId);
+  const baskalari = c => (veri?.kullanan[c] || []).filter(x => x.id !== botId).map(x => ({...x, calisiyor: kilit && x.calisiyor}));
   const etiket = c => { const b = baskalari(c), cal = b.filter(x => x.calisiyor);
     return cal.length ? `<span class="rozet hata" title="Çalışan bot">${esc(cal.map(x => x.ad).join(", "))}</span>`
       : b.length ? `<span class="rozet" title="Bu coin başka botlarda da var">${esc(b.map(x => x.ad).join(", "))}</span>` : ""; };
@@ -278,7 +282,7 @@ function coinSecici(id, botId, oneri) {
   async function yukleVeri() {
     if (veri) return veri;
     ara.placeholder = "Binance'ten coin listesi alınıyor..."; ara.disabled = true;
-    try { veri = await coinVerisi(); } finally { ara.disabled = false; ara.placeholder = "Coin ara ve ekle (BTC, SOL...)"; }
+    try { veri = await coinVerisi(false, kaynak); } finally { ara.disabled = false; ara.placeholder = "Coin ara ve ekle (BTC, SOL...)"; }
     yaz(); return veri;
   }
   ara.onfocus = dene(async () => { await yukleVeri(); liste.classList.remove("gizli"); listele(); ara.focus(); });
@@ -297,7 +301,7 @@ function coinSecici(id, botId, oneri) {
   temizle.onclick = () => { secili = []; yaz(); };
   yaz();
   if (oneri && !secili.length && TOPLAR.includes(oneri)) dene(() => doldur(oneri))();
-  else if (secili.length) coinVerisi().then(v => { veri = v; yaz(); }).catch(() => {});   // diger botlarla cakismayi goster
+  else if (secili.length) coinVerisi(false, kaynak).then(v => { veri = v; yaz(); }).catch(() => {});   // diger botlarla cakismayi goster
 }
 
 /* ---------------- log izleyici ---------------- */
@@ -316,24 +320,25 @@ async function logGetir(el, kimlik) {
 }
 
 /* ---------------- botlar ---------------- */
-async function botlarYukle() { S.coinVeri = null; const j = await api("/api/botlar"); S.botlar = j.botlar; motorGoster(j.motor);
+async function botlarYukle() { S.coinVeri = {}; const j = await api("/api/botlar"); S.botlar = j.botlar; motorGoster(j.motor);
   if (!S.botlar.find(b => b.id === S.secBot)) S.secBot = S.botlar[0]?.id ?? null; botListeCiz(); if (S.secBot) await botDetayCiz(); else $("#botDetay").innerHTML = '<div class="bos">Henüz bot yok. Stratejiler sekmesinden bir stratejiden bot üret.</div>'; }
 function botListeCiz() {
   $("#botListe").innerHTML = S.botlar.map(b => `<div class="oge ${b.id === S.secBot ? "secili" : ""}" data-id="${b.id}">
-    <div class="ust"><b>${esc(b.ad)}</b>${b.durum ? rozet(b.durum) : `<span class="rozet">${esc(b.zaman_dilimi)}</span>`}</div>
-    <div class="kucuk mut">${esc(b.strateji)} v${b.strateji_surum}${b.strateji_guncel_surum > b.strateji_surum ? ` <span class="rozet sari">strateji v${b.strateji_guncel_surum}</span>` : ""} &middot; ${b.coin_sayisi} coin</div></div>`).join("")
+    <div class="ust"><b>${esc(b.ad)}${paperRozet(b.mod)}</b>${b.durum ? rozet(b.durum) : `<span class="rozet">${esc(b.zaman_dilimi)}</span>`}</div>
+    <div class="kucuk mut">${esc(b.strateji)} v${b.strateji_surum}${b.strateji_guncel_surum > b.strateji_surum ? ` <span class="rozet sari">strateji v${b.strateji_guncel_surum}</span>` : ""} &middot; ${b.coin_tanimi ? esc(b.coin_tanimi) + " (her gün)" : b.coin_sayisi + " coin"}</div></div>`).join("")
     || '<div class="bos">Bot yok</div>';
   $$("#botListe .oge").forEach(o => o.onclick = dene(async () => { S.secBot = +o.dataset.id; botListeCiz(); await botDetayCiz(); }));
 }
 async function botDetayCiz() {
   const b = await api(`/api/bot/${S.secBot}`), c = b.calisma, calisiyor = !!c;
-  $("#botDetay").innerHTML = `<div class="satirlar ara"><div><h2>${esc(b.ad)} ${c ? rozet(c.durum) : ""}</h2>
+  $("#botDetay").innerHTML = `<div class="satirlar ara"><div><h2>${esc(b.ad)} ${c ? rozet(c.durum) : ""}${paperRozet(b.mod)}</h2>
       <div class="kucuk mut">Strateji: <a href="#" id="strGit">${esc(b.strateji)}</a> v${b.strateji_surum}
       ${b.strateji_guncel_surum > b.strateji_surum ? `<span class="rozet sari">stratejinin güncel sürümü v${b.strateji_guncel_surum}</span>` : ""}
       &middot; oluşturma ${zaman(b.olusturma)} &middot; son değişiklik ${zaman(b.guncelleme)}</div></div>
       <div class="satirlar">${calisiyor ? `<button class="btn tehlike" id="botDur" ${c.durum === "durduruluyor" ? "disabled" : ""}>Durdur</button>` : `<button class="btn ana" id="botBaslat">Başlat</button>`}</div></div>
     ${c && c.bekleyen.length ? `<div class="uyari">Bot çalışırken kaydedilen <b>${c.bekleyen.length}</b> değişiklik, bot yeniden başlatılınca geçerli olur:
       ${c.bekleyen.map(d => `${esc(d.etiket)} ${esc(fmt(d.eski))} → <b>${esc(fmt(d.yeni))}</b>`).join(" &middot; ")}</div>` : ""}
+    ${b.uyarilar.map(u => `<div class="uyari">${esc(u)}</div>`).join("")}
     <p class="kucuk mut">Bot ayarları onaysız kaydedilir. Sarı nokta: stratejideki değerden farklı (${b.strateji_farki.length} alan).</p>
     ${kategoriHtml(b.bot_alanlar, "ba", {isaretsiz: true})}
     ${kategoriHtml(b.alanlar, "bd", {referans: true})}
@@ -351,7 +356,7 @@ async function botDetayCiz() {
   $("#strGit").onclick = e => { e.preventDefault(); S.secStr = b.strateji; sekme("stratejiler"); };
   $("#jsonCikis").value = JSON.stringify(b.json, null, 1); jsonKopyalaBtn($("#jsonKopyala"), $("#jsonCikis"));
   $("#jsonBolum").ontoggle = e => S.jsonAcik = e.target.open;
-  coinSecici("ba_coinler", b.id);
+  coinSecici("ba_coinler", b.id, null, b.kaynak, b.mod !== "paper");
   $("#botKaydet").onclick = dene(async () => { const r = await api(`/api/bot/${b.id}/kaydet`, {degerler: formOku(b.alanlar, "bd"), bot_ayar: formOku(b.bot_alanlar, "ba")});
     bildir(r.degisiklikler.length ? `${r.degisiklikler.length} değişiklik kaydedildi${calisiyor ? " (yeniden başlatınca geçerli)" : ""}` : "Değişiklik yok"); await botlarYukle(); });
   $("#botGuncelle").onclick = dene(async () => { if (!confirm(`${b.ad}: stratejiye ait tüm parametreler stratejinin güncel değerleriyle (v${b.strateji_guncel_surum}) değiştirilsin mi? Bot ayarları (coin, bütçe, kaldıraç) değişmez.`)) return;
@@ -379,14 +384,14 @@ async function botBaslat(b, onay = false) {
   const r = await api(`/api/bot/${b.id}/baslat`, {onay});
   if (r.onay_gerekli) {
     modal(`<h2>${esc(b.ad)} başlatılsın mı?</h2>${r.uyarilar.map(u => `<div class="uyari">${esc(u)}</div>`).join("")}
-      <p>Bot demo.binance.com hesabında <b>gerçek emir</b> gönderir (sanal para).</p>
+      <p>${b.mod === "paper" ? "Paper bot: emir gönderilmez, işlemler sanal." : "Bot demo.binance.com hesabında <b>gerçek emir</b> gönderir (sanal para)."}</p>
       <div class="satirlar"><button class="btn ana" id="basEvet">Yine de başlat</button><button class="btn" id="basHayir">Vazgeç</button></div>`);
     $("#basHayir").onclick = modalKapat; $("#basEvet").onclick = dene(async () => { modalKapat(); await botBaslat(b, true); }); return;
   }
   bildir("Başlatma isteği motora gönderildi"); await botlarYukle(); setTimeout(dene(botlarYukle, true), 4000);
 }
 function durdurSor(cid, sonra) {
-  modal(`<h2>Durdur</h2><p>Bot durduruluyor. Açık pozisyonlar ne olsun?</p><div class="satirlar">
+  modal(`<h2>Durdur</h2><p>Bot durduruluyor. Açık pozisyonlar ne olsun?</p><p class="kucuk mut">Paper botlarda sanal pozisyonlar her durumda kapatılır.</p><div class="satirlar">
     <button class="btn tehlike" data-p="kapat">Pozisyonları kapat</button><button class="btn ana" data-p="birak">Açık bırak (SL/TP borsada kalır)</button>
     <button class="btn" data-p="">Vazgeç</button></div>`);
   $$("#modalIc button").forEach(x => x.onclick = dene(async () => { modalKapat(); if (!x.dataset.p) return;
@@ -396,7 +401,7 @@ function calTablo(liste, botIci) {
   if (!liste.length) return '<div class="bos">Henüz çalıştırma yok</div>';
   return `<table><thead><tr><th>#</th>${botIci ? "" : "<th>Bot</th>"}<th>Başlangıç</th><th>Süre</th><th>Durum</th><th>İşlem</th><th>Net $</th><th></th></tr></thead><tbody>
     ${liste.map(c => `<tr class="tik ${c.id === S.secCal ? "secili" : ""}" data-id="${c.id}"><td>${c.id}</td>${botIci ? "" : `<td>${esc(c.bot_ad)}<div class="kucuk mut">${esc(c.strateji)} v${c.strateji_surum}</div></td>`}
-      <td>${zaman(c.baslangic)}</td><td>${sure(c.baslangic, c.bitis)}</td><td>${rozet(c.durum)}${c.neden ? `<div class="kucuk mut">${esc(c.neden)}</div>` : ""}</td>
+      <td>${zaman(c.baslangic)}</td><td>${sure(c.baslangic, c.bitis)}</td><td>${rozet(c.durum)}${paperRozet(c.mod)}${c.neden ? `<div class="kucuk mut">${esc(c.neden)}</div>` : ""}</td>
       <td>${c.islem}</td><td class="${c.net > 0 ? "poz" : c.net < 0 ? "neg" : ""}">${para(c.net)}</td>
       <td class="satirlar"><a class="btn kucuk" href="/rapor/${c.id}" target="_blank">Rapor</a>${AKTIF.includes(c.durum) ? `<button class="btn kucuk tehlike" data-dur="${c.id}" ${c.durum === "durduruluyor" ? "disabled" : ""}>Durdur</button>` : `<button class="btn kucuk tehlike" data-sil="${c.id}">Sil</button>`}</td></tr>`).join("")}</tbody></table>`;
 }
@@ -421,6 +426,7 @@ async function strDetayCiz() {
   $("#strDetay").innerHTML = `<div class="satirlar ara"><div><h2>${esc(s.ad)} <span class="rozet">v${s.surum}</span></h2><div class="kucuk mut">son değişiklik ${zaman(s.guncelleme)} &middot; kod: stratejiler/${esc(s.ad)}.py</div></div>
       <button class="btn ana" id="botUret">Bu stratejiden bot üret...</button></div>
     <p class="mut" style="white-space:pre-wrap">${esc(s.aciklama)}</p>
+    ${s.uyarilar.map(u => `<div class="uyari">${esc(u)}</div>`).join("")}
     <div class="uyari">Strateji parametrelerindeki <b>her değişiklik onay ister</b> ve yeni sürüm olarak kaydedilir. Deneme yapmak için bot üretip botta değiştir.</div>
     ${kategoriHtml(s.alanlar, "sd", {})}
     <div class="satirlar" style="margin-top:20px"><button class="btn ana" id="strKaydet">Kaydet...</button><button class="btn" id="strVars">Koddaki varsayılanlara dön...</button></div>
@@ -494,7 +500,7 @@ async function genelYukle() {
         <tr><td>Kilit</td><td>${hg.kilit ? '<span class="rozet hata">limit doldu, yeni giriş yok</span>' : '<span class="rozet durdu">yok</span>'}</td></tr></tbody></table>
         <p class="kucuk mut">Ölçüm sadece en az bir bot çalışırken, dakikada bir yapılır.</p>` : ""}</div>
     <div class="kart"><h2>Motor ${m.canli ? '<span class="rozet canli">çalışıyor</span>' : '<span class="rozet olu">çalışmıyor</span>'}</h2>
-      <p class="mut">Tüm botları tek süreç çalıştırır (runner.py motor). Panel kapansa da çalışmaya devam eder. Bot başlatınca panel motoru gerekirse kendisi açar.</p>
+      <p class="mut">Tüm botları tek süreç çalıştırır (runner.py motor). Panel kapansa da çalışmaya devam eder. Bot başlatınca panel motoru gerekirse kendisi açar. Motor kapanıp açılınca çalışan botlar kaldıkları yerden devam eder.</p>
       <table><tbody><tr><td>PID</td><td>${m.pid ?? "-"}</td></tr><tr><td>Başlangıç</td><td>${zaman(m.baslangic)}</td></tr><tr><td>Son nabız</td><td>${zaman(m.nabiz)}</td></tr><tr><td>Çalışan bot</td><td>${m.bot_sayisi ?? 0}</td></tr></tbody></table>
       ${m.canli ? "" : '<div class="satirlar" style="margin-top:12px"><button class="btn ana" id="gMotor">Motoru başlat</button></div>'}</div></div>
     <h3>Sistem logu</h3><pre class="log" id="sistemLog"></pre>`;

@@ -1,45 +1,42 @@
-"""Demo motoru: TEK surec, birden fazla bot. demo.binance.com hesabinda gercek emirler.
+"""Motor: TEK surec, birden fazla bot.
 - Panel (ya da `runner.py baslat`) calistirmalar tablosuna kayit + komutlar tablosuna 'baslat' yazar; motor alir.
-- Her coin ayni anda tek bir calisan bota aittir (panel baslatirken kontrol eder): pozisyonlar karismaz,
-  borsadaki olaylar coine gore bota baglanir.
-- Sinyal mum kapanisinda hesaplanir, giris hemen yapilir; SL / TP / trailing emirleri borsaya konur.
-- Fiyat ve mumlar tek websocket akisindan (core/akis.py) gelir; akis koparsa veya mum eksikse REST ile tamamlanir.
-- Hesap geneli gunluk zarar limiti (genel ayarlar): dolunca hicbir bot yeni pozisyon acmaz."""
+- Iki mod: demo (demo.binance.com hesabinda gercek emir) ve paper (sanal islem, emir yok; core/paper.py).
+- Demo botlarda her coin ayni anda tek bir calisan bota aittir (panel baslatirken kontrol eder): pozisyonlar
+  karismaz, borsadaki olaylar coine gore bota baglanir. Paper botlarda coin kilidi yoktur.
+- Sinyal mum kapanisinda hesaplanir, giris hemen yapilir. Demo: SL / TP / trailing emirleri borsaya konur.
+- Fiyat ve mumlar kaynak basina tek websocket akisindan (core/kaynak.py) gelir; akis koparsa REST ile tamamlanir.
+- Hesap geneli gunluk zarar limiti (genel ayarlar): dolunca hicbir demo bot yeni pozisyon acmaz.
+- Motor kapanip acilinca calisan botlar ayni calistirma kaydiyla kaldiklari yerden devam eder."""
 import os
 import signal
 import sys
 import time
+from dataclasses import asdict
 from datetime import datetime
 
 import ccxt
-import pandas as pd
 
 from . import db
-from .akis import Akis
 from .gostergeler import atr
-from .motor import HesapTemel, Pozisyon, boyut, seviyeler
+from .kaynak import Kaynak, mum_df
+from .motor import HesapTemel, Pozisyon, boyut, kademe, pozisyon_oku, seviyeler, stop_nedeni
+from .paper import PaperHesap
 from .parametre import ayar_olustur, strateji_yukle
-from .strateji import btc_rejim, oynaklik_etiketi
-from .veri import GUN_MS, KOK, SUTUNLAR, TF_MS, coin, ms_tarih, sembol, simdi_ms, tekrar
+from .strateji import oynaklik_etiketi
+from .veri import GUN_MS, KOK, TF_MS, coin, ms_tarih, sembol, simdi_ms, tekrar, top_coinler
 
 DURUM_DK = 15          # bot ozet satiri + bakiye kaydi kac dakikada bir
 DONGU_SN = 0.5         # ana dongu araligi (fiyatlar websocket'ten)
 HATA_BEKLE_SN = 10     # akis yokken REST fiyati da alinamazsa bekleme
-SENKRON_SN = 3         # borsadaki pozisyonlari en fazla bu siklikta sorgula (REST, tum botlar icin tek istek)
+SENKRON_SN = 3         # demo: borsadaki pozisyonlari en fazla bu siklikta sorgula (tum botlar icin tek istek)
 MUM_BEKLE_MS = 5000    # mum kapandiktan sonra websocket mesajini bu kadar bekle, gelmezse REST
 NABIZ_SN = 2           # motor canli isareti
 HESAP_LIMIT_SN = 60    # hesap geneli zarar limiti kontrol araligi
-BTC = "BTC/USDT:USDT"
 
 
 def _log(kaynak, msg, cid=None):
     print(f"{datetime.now():%H:%M:%S} [{kaynak}] {msg}", flush=True)
     db.log_yaz(cid, kaynak, msg)
-
-
-def _df(rows) -> pd.DataFrame:
-    df = pd.DataFrame(rows or [], columns=SUTUNLAR)
-    return df.astype({"t": "int64", "o": float, "h": float, "l": float, "c": float, "v": float})
 
 
 def demo_borsa():
@@ -65,15 +62,6 @@ def _dene(fn, n=3):
             time.sleep(1)
 
 
-def _fiyatlar(ex, semboller) -> dict:
-    try:
-        r = ex.fetch_last_prices(semboller)
-        return {s: float(v["price"]) for s, v in r.items() if v.get("price")}
-    except (ccxt.NotSupported, AttributeError):
-        r = ex.fetch_tickers(semboller)
-        return {s: float(v["last"]) for s, v in r.items() if v.get("last")}
-
-
 def hesap_ozvarligi(ex) -> float:
     """Hesabin ozvarligi (acik K/Z dahil). totalMarginBalance yoksa USDT toplam bakiyesi."""
     bal = tekrar(ex.fetch_balance)
@@ -83,54 +71,36 @@ def hesap_ozvarligi(ex) -> float:
     return float((bal.get("USDT") or {}).get("total") or 0)
 
 
-class Rejim:
-    """BTC 4 saatlik piyasa durumu; her yeni 4s mumda bir kez guncellenir."""
-
-    def __init__(self, ex):
-        self.ex, self.blok, self.etiket = ex, None, "BILINMIYOR"
-
-    def simdi(self, t: int) -> str:
-        blok = t // TF_MS["4h"]
-        if blok != self.blok:
-            try:
-                df = _df(tekrar(self.ex.fetch_ohlcv, BTC, "4h", limit=300))
-                df = df[df["t"] + TF_MS["4h"] <= t]
-                r = btc_rejim(df)
-                self.etiket = str(r["rejim"].iloc[-1]) if len(r) else "BILINMIYOR"
-                self.blok = blok
-            except Exception:
-                pass
-        return self.etiket
-
-
 class DemoHesap(HesapTemel):
-    """Bir botun demo borsadaki hesabi. Bot kendi sanal butcesiyle boyutlandirir
-    (butce + kapanan islemlerin neti): hesapta baska botlar olsa da bot kendi riskini olcer."""
+    """Bir botun demo borsadaki hesabi: gercek emirler, SL / TP / trailing borsada."""
 
-    def __init__(self, ayar, ex, cid, olay):
-        super().__init__(ayar, kaydet=lambda rec: db.islem_ekle(cid, rec), olay=olay)
+    def __init__(self, ayar, ex, kaydet=None, sakla=None, olay=None):
+        super().__init__(ayar, kaydet, sakla, olay)
         self.ex = ex
-        self._bakiye = float(ayar.baslangic_bakiye)
         self._margin_ok: set = set()          # margin modu ayarlanmis coinler (her giriste REST olmasin)
         self._kaldirac: dict = {}             # sembol -> borsada ayarli kaldirac
         self._kademeler: dict = {}            # sembol -> borsanin kaldirac kademeleri
 
-    @property
-    def bakiye(self) -> float:
-        return self._bakiye
-
     def serbest(self) -> float:
         bal = tekrar(self.ex.fetch_balance).get("USDT") or {}
         borsa = float(bal.get("free") or 0)
-        return min(self._bakiye - sum(p.marjin for p in self.pozlar.values()), borsa)
+        return min(self.bakiye - sum(p.marjin for p in self.pozlar.values()), borsa)
 
-    def hazirla(self, semboller):
-        """Pozisyonu olan coinleri disla (bot dokunmaz); bosta kalmis eski emirleri sil. Sadece botun coinleri."""
-        acik = {p["symbol"] for p in tekrar(self.ex.fetch_positions, semboller) if float(p.get("contracts") or 0) > 0}
+    def hazirla(self, semboller, kayitli: dict):
+        """kayitli: motor yeniden basladiysa calistirmanin acik pozisyonlari; borsada hala aciksa devralinir,
+        kapanmissa kaydedilir. Pozisyonu olan diger coinler dislanir (bot dokunmaz); bosta kalmis eski emirler
+        silinir. Doner: (islem yapilacak semboller, dislanan semboller)."""
+        sorgu = sorted(set(semboller) | set(kayitli))
+        acik = {p["symbol"]: p for p in tekrar(self.ex.fetch_positions, sorgu) if float(p.get("contracts") or 0) > 0}
+        for s, p in kayitli.items():
+            self.pozlar[s] = p
+            if s not in acik or (acik[s].get("side") or "long").lower() != ("long" if p.yon == 1 else "short"):
+                self._kapanis_isle(s, simdi_ms(), None)           # motor kapaliyken kapanmis
         for s in semboller:
             if s not in acik:
                 self._iptal(s)
-        return [s for s in semboller if s not in acik], sorted(acik)
+        dislanan = sorted(s for s in acik if s not in self.pozlar)
+        return [s for s in semboller if s not in dislanan], dislanan
 
     def _iptal(self, s):
         for prm in ({}, {"trigger": True}):
@@ -178,10 +148,10 @@ class DemoHesap(HesapTemel):
         a, ex = self.ayar, self.ex
         sv = seviyeler(a, yon, fiyat, atr_deger)
         serbest = self.serbest()
-        notional, kaldirac, risk = boyut(a, self._bakiye, serbest, sv["stop_pct"])
+        notional, kaldirac, risk = boyut(a, self.bakiye, serbest, sv["stop_pct"])
         sinir = self._kaldirac_siniri(s, notional)
         if sinir and sinir < kaldirac:           # dusuk kaldiracla marjin artar: boyut yeniden hesaplanir
-            notional, kaldirac, risk = boyut(a, self._bakiye, serbest, sv["stop_pct"], sinir)
+            notional, kaldirac, risk = boyut(a, self.bakiye, serbest, sv["stop_pct"], sinir)
         min_cost = ((ex.markets[s].get("limits") or {}).get("cost") or {}).get("min") or 5
         if notional < max(5, min_cost) * 1.05:
             return None
@@ -202,9 +172,7 @@ class DemoHesap(HesapTemel):
         p = Pozisyon(s, yon, giris, adet, kaldirac, adet * giris / kaldirac, px(sv["sl"]),
                      px(sv["tp"]) if sv["tp"] else None, px(sv["act"]), sv["trail_pct"], sv["atr"], risk,
                      since, 0.0, dict(etiket), tepe=giris)
-        self.pozlar[s] = p
-        if self.olay:
-            self.olay("ACILIS", p)
+        self._acildi(p)
         if not self._koruma(p):
             self.kapat(s, t, "SL KONAMADI")
         return p
@@ -232,8 +200,7 @@ class DemoHesap(HesapTemel):
         (TP ve trailing konamazsa sadece uyari: pozisyon yine de stopla korunuyor)."""
         kapat = "sell" if p.yon == 1 else "buy"
         try:
-            _dene(lambda: self.ex.create_order(p.sembol, "market", kapat, p.adet, None,
-                                               params={"stopLossPrice": p.sl, "reduceOnly": True}))
+            p.sl_emir = self._stop_emri(p, p.sl)
         except ccxt.BaseError as e:
             if self.olay:
                 self.olay("UYARI", f"SL emri konamadi ({p.sembol}), pozisyon kapatiliyor: {str(e)[:150]}")
@@ -251,6 +218,38 @@ class DemoHesap(HesapTemel):
                 if self.olay:
                     self.olay("UYARI", f"{ad} emri konamadi ({p.sembol}): {str(e)[:150]}")
         return True
+
+    def _stop_emri(self, p: Pozisyon, fiyat) -> str:
+        o = _dene(lambda: self.ex.create_order(p.sembol, "market", "sell" if p.yon == 1 else "buy", p.adet, None,
+                                               params={"stopLossPrice": fiyat, "reduceOnly": True}))
+        return (o or {}).get("id")
+
+    def _sl_tasi(self, p: Pozisyon, no: int, sl: float):
+        """Kademeli stop: once yeni SL emri konur, sonra eskisi iptal edilir (arada korumasiz an olmasin).
+        Yeni emir konamazsa eski SL gecerli kalir; bu kademe tekrar denenmez."""
+        p.kademe = no
+        sl = float(self.ex.price_to_precision(p.sembol, sl))
+        if sl == p.sl:
+            self.pozlari_sakla()
+            return
+        try:
+            yeni = self._stop_emri(p, sl)
+        except ccxt.BaseError as e:
+            self.pozlari_sakla()
+            if self.olay:
+                self.olay("UYARI", f"{p.sembol}: SL {sl:.6g} seviyesine tasinamadi, eski SL gecerli: {str(e)[:120]}")
+            return
+        eski, p.sl, p.sl_emir = p.sl_emir, sl, yeni
+        self.pozlari_sakla()
+        if self.olay:
+            self.olay("KADEME", p)
+        if eski:
+            try:
+                self.ex.cancel_order(eski, p.sembol, {"trigger": True})
+            except ccxt.BaseError as e:
+                if self.olay:
+                    self.olay("UYARI", f"{p.sembol}: eski SL emri iptal edilemedi (iki SL var, ilki tetiklenince "
+                                       f"pozisyon kapanir): {str(e)[:120]}")
 
     def kapat(self, s, t, neden):
         p = self.pozlar[s]
@@ -284,22 +283,18 @@ class DemoHesap(HesapTemel):
         if neden is None:                       # borsadaki emirle kapanmis: hangisi, tahmin et
             tol = 0.3 * p.atr
             if p.yon * (cikis - p.sl) <= tol:
-                neden = "STOP LOSS"
+                neden = stop_nedeni(p)
             elif p.tp and abs(cikis - p.tp) <= tol:
                 neden = "TAKE PROFIT"
             elif brut >= 0:
                 neden = "TRAILING STOP"
             else:
                 neden = "BORSADA KAPANDI"
-        self._bakiye += brut - kom
-        rec = self.kapanis_kaydet(p, cikis, t, neden, brut, kom)
-        if self.olay:
-            self.olay("KAPANIS", rec)
-        return rec
+        return self.kapanis_kaydet(p, cikis, t, neden, brut, kom)
 
     def senkron(self, acik: set, fiyatlar, t):
         """acik: borsada acik pozisyonu olan semboller (motor tum botlar icin tek sorguyla bulur).
-        Borsada kapanan pozisyonlari kaydet, zaman stopunu uygula."""
+        Borsada kapanan pozisyonlari kaydet, kademeli stopu ve zaman stopunu uygula."""
         for s in list(self.pozlar):
             if s not in acik:
                 self._kapanis_isle(s, t, None)
@@ -307,32 +302,46 @@ class DemoHesap(HesapTemel):
             p, px = self.pozlar[s], fiyatlar.get(s)
             if px:
                 p.tepe = max(p.tepe, px) if p.yon == 1 else min(p.tepe, px)
+            k = kademe(self.ayar, p, px) if px else None
+            if k:
+                self._sl_tasi(p, *k)
             if t - p.giris_t >= self.ayar.zaman_stopu_mum * self.ayar.tf_ms:
                 self.kapat(s, t, "ZAMAN STOPU")
 
-    def ozvarlik(self, fiyatlar) -> float:
-        return self._bakiye + sum(p.yon * (fiyatlar.get(s, p.giris) - p.giris) * p.adet
-                                  for s, p in self.pozlar.items())
-
 
 class CanliBot:
-    """Calisan bir bot: calistirma kaydindaki ayar kopyasiyla (snapshot) calisir."""
+    """Calisan bir bot: calistirma kaydindaki ayar kopyasiyla (snapshot) calisir. Kayitta onceki islemler ve
+    acik pozisyonlar varsa (motor yeniden basladi) kaldigi yerden devam eder."""
 
     def __init__(self, cal: dict, motor):
-        self.cid, self.motor, self.ex = cal["id"], motor, motor.ex
-        self.ad = cal["bot_ad"]
+        self.cid, self.motor, self.ad = cal["id"], motor, cal["bot_ad"]
         snap = db.oku_json(cal["ayarlar"], {})
-        self.paket = strateji_yukle(cal["strateji"], yeniden=True)
+        self.paket = strateji_yukle(cal["strateji"], kopya=True)
         self.ayar = ayar_olustur(self.paket, snap.get("strateji_degerleri") or {}, snap.get("bot_ayar") or {}, self.ad)
+        self.paper = self.ayar.mod == "paper"
+        self.kaynak = self.ayar.fiyat_kaynagi if self.paper else "demo"
+        self.veri = motor.kaynak(self.kaynak)              # fiyat, mum, borsa bilgisi (anahtarsiz)
         liste = [sembol(c) for c in db.oku_json(cal["coinler"], [])]
-        ex = self.ex
-        self.semboller = [s for s in liste if s in ex.markets and ex.markets[s].get("active", True)]
+        mk = self.veri.ex.markets
+        self.semboller = [s for s in liste if s in mk and mk[s].get("active", True)]
         atlanan = [coin(s) for s in liste if s not in self.semboller]
         if atlanan:
             self.log(f"Bu borsada islem gormeyen coinler atlandi: {', '.join(atlanan)}")
         self.hata_sayisi, self.hata_bekle, self.son_islenen = {}, {}, {}
-        self.hesap = DemoHesap(self.ayar, ex, self.cid, self._olay)
+        kaydet = lambda rec: db.islem_ekle(self.cid, rec)
+        sakla = lambda pozlar: db.pozisyon_yaz(self.cid, {s: asdict(p) for s, p in pozlar.items()})
+        if self.paper:
+            self.hesap = PaperHesap(self.ayar, self.veri.ex, kaydet, sakla, self._olay)
+        else:
+            self.hesap = DemoHesap(self.ayar, motor.emir_borsasi(), kaydet, sakla, self._olay)
+        self.hesap.gecmis_yukle(db.islemler(self.cid), simdi_ms())
+        self.coin_yenileme = simdi_ms() + GUN_MS           # dinamik coin listesi: gunde bir
+        self.kayitli = {s: pozisyon_oku(d) for s, d in (db.oku_json(cal.get("pozisyonlar"), {}) or {}).items()}
         self.son_durum = 0
+
+    def izlenen(self) -> set:
+        """Fiyati izlenen semboller: islem yapilan coinler + acik pozisyonlar."""
+        return set(self.semboller) | set(self.hesap.pozlar)
 
     def log(self, msg):
         _log(self.ad, msg, self.cid)
@@ -345,6 +354,11 @@ class CanliBot:
         elif tur == "KAPANIS":
             self.log(f"KAPANDI {v['yon']:<5} {coin(v['sembol']):<10} {v['neden']:<16} "
                      f"NET={v['net']:+.2f}$ ({v['r']:+.2f}R)")
+        elif tur == "KADEME":
+            self.log(f"KADEME  {coin(v.sembol):<10} {v.kademe}. kademe: SL -> {v.sl:.6g}")
+        elif tur == "FREN":
+            self.log(f"ZARAR FRENI: ust uste {self.ayar.fren_zarar_serisi} zarar, {ms_tarih(v)} (UTC) saatine kadar "
+                     f"yeni pozisyon acilmayacak")
         elif tur == "LIMIT":
             self.log("GUNLUK ZARAR LIMITI doldu: bugun (UTC) yeni pozisyon acilmayacak")
         elif tur == "UYARI":
@@ -355,7 +369,7 @@ class CanliBot:
         Mum henuz hazir degilse None (sonraki turda tekrar denenir)."""
         tfm = TF_MS[tf]
         kapali = (t // tfm - 1) * tfm
-        ak = self.motor.akis
+        ak = self.veri.akis
         if ak is not None:
             df = ak.mumlar(s, tf, kapali)
             if df is not None:
@@ -364,7 +378,7 @@ class CanliBot:
                 return None                        # kapanis mesaji yolda
         if t - (kapali + tfm) < 3000:
             return None                            # REST'te mum yeni kapandi, kesinlessin
-        df = _df(tekrar(self.ex.fetch_ohlcv, s, tf, limit=limit))
+        df = mum_df(tekrar(self.veri.ex.fetch_ohlcv, s, tf, limit=limit))
         df = df[df["t"] <= kapali].reset_index(drop=True)
         if df.empty or int(df["t"].iloc[-1]) != kapali:
             return None
@@ -397,7 +411,7 @@ class CanliBot:
             return
         h, c = self.hesap, coin(s)
         yon_ad = "LONG" if yon == 1 else "SHORT"
-        if self.motor.hesap_kilit:
+        if not self.paper and self.motor.hesap_kilit:
             self.log(f"sinyal atlandi: {c} {yon_ad} (hesap geneli gunluk zarar limiti)")
             return
         h.gun_kontrol(t)
@@ -407,22 +421,51 @@ class CanliBot:
                 self.log(f"sinyal atlandi: {c} {yon_ad} ({neden})")
             return
         if a.funding_esik is not None:
-            fr = float(self.ex.fetch_funding_rate(s).get("fundingRate") or 0)
+            fr = float(self.veri.ex.fetch_funding_rate(s).get("fundingRate") or 0)
             if (yon == 1 and fr > a.funding_esik / 100) or (yon == -1 and fr < -a.funding_esik / 100):
                 self.log(f"sinyal atlandi: {c} (funding {fr * 100:+.3f}% kalabalik yonunde)")
                 return
         atr_s = atr(df, a.atr_periyot)
-        etiket = {"rejim": self.motor.rejim.simdi(t), "oynaklik": str(oynaklik_etiketi(df, atr_s)[-1])}
+        etiket = {"rejim": self.veri.rejim.simdi(t), "oynaklik": str(oynaklik_etiketi(df, atr_s)[-1])}
         px = fiyatlar.get(s) or float(df["c"].iloc[-1])
         if h.ac(s, yon, px, float(atr_s.iloc[-1]), t, etiket) is None:
             self.log(f"sinyal atlandi: {c} (pozisyon boyutu/bakiye yetersiz)")
 
+    def coinleri_yenile(self):
+        """Dinamik coin listesi (coin_tanimi): hacme gore yeniden secilir. Calisan baska bir demo botta olan coin
+        atlanir. Listeden cikan coinde acik pozisyon varsa kapanana kadar yonetilir, yeni giris acilmaz."""
+        try:
+            yeni = [sembol(c) for c in top_coinler(self.ayar.coin_tanimi, self.kaynak)]
+        except Exception as e:
+            self.log(f"Coin listesi yenilenemedi, eski liste devam: {str(e)[:150]}")
+            return
+        kilitli = set() if self.paper else {
+            sembol(c) for a in db.aktif_calistirmalar() if a["id"] != self.cid and a["mod"] == "demo" for c in a["coinler"]}
+        mk = self.veri.ex.markets
+        eklenen = [s for s in yeni if s not in self.semboller and s not in kilitli and s in mk]
+        cikan = [s for s in self.semboller if s not in yeni]
+        dislanan = []
+        if eklenen:
+            eklenen, dislanan = self.hesap.hazirla(eklenen, {})   # demo: pozisyonu olan coine dokunma
+        self.semboller = [s for s in self.semboller if s not in cikan] + eklenen
+        atlanan = sorted(set(yeni) & kilitli - set(self.semboller)) + dislanan
+        if eklenen or cikan:
+            self.log(f"Coin listesi yenilendi ({self.ayar.coin_tanimi}): +{', '.join(map(coin, eklenen)) or '-'} | "
+                     f"-{', '.join(map(coin, cikan)) or '-'}" + (f" | atlanan: {', '.join(map(coin, atlanan))}"
+                                                                   if atlanan else ""))
+            db.calistirma_coinler(self.cid, sorted(coin(s) for s in self.izlenen()))
+            self.motor._akis_guncelle()
+
     def tur(self, fiyatlar, t):
-        """Ana dongunun bir turu: her coinde giris kontrolu (cikislari borsadaki emirler yapar)."""
+        """Ana dongunun bir turu: her coinde giris kontrolu (cikislar: Motor._cikislar)."""
         self.hesap.gun_kontrol(t)
+        if self.ayar.coin_tanimi and t >= self.coin_yenileme:
+            self.coin_yenileme = t + GUN_MS
+            self.coinleri_yenile()
         for s in list(self.semboller):
             if t < self.hata_bekle.get(s, 0):
                 continue
+            self.motor.nabiz()          # coin basina REST (ilk tur, akis kopuk) uzun surebilir: motor olu sanilmasin
             try:
                 self.giris_kontrol(s, t, fiyatlar)
                 self.hata_sayisi.pop(s, None)
@@ -443,6 +486,7 @@ class CanliBot:
         h = self.hesap
         ov = h.ozvarlik(fiyatlar)
         db.bakiye_ekle(self.cid, t, ov)
+        h.pozlari_sakla()                          # paper: en iyi fiyat / trailing durumu da kalici olsun
         self.son_durum = t
         net = sum(r["net"] for r in h.islemler)
         poz = ", ".join(f"{coin(s)} {'L' if p.yon == 1 else 'S'}" for s, p in h.pozlar.items())
@@ -452,12 +496,9 @@ class CanliBot:
 class Motor:
     def __init__(self):
         self.pid = os.getpid()
-        self.ex = None
-        self.rejim = None
+        self.demo = None                     # emir gonderen (anahtarli) demo baglantisi; sadece demo botlar icin
+        self.kaynaklar: dict = {}            # 'demo' | 'gercek' -> Kaynak (fiyat / mum, anahtarsiz)
         self.botlar: dict = {}               # calistirma_id -> CanliBot
-        self.akis = None
-        self.akis_anahtar = None             # (semboller, tfler): degisince akis yeniden kurulur
-        self.uyari = {"baslangic": time.time()}
         self.hesap_kilit = False
         self._son_nabiz = self._son_senkron = self._son_limit = 0.0
         self._tek_yon_ok = False
@@ -471,13 +512,14 @@ class Motor:
             if m.get("nabiz") and db.simdi() - int(m["nabiz"]) < db.MOTOR_ZAMAN_ASIMI_MS and m.get("pid") != self.pid:
                 return False
             db.ayar_yaz("motor", {"pid": self.pid, "nabiz": db.simdi(), "baslangic": db.simdi()}, c)
-            # onceki motordan kalan 'calisiyor' kayitlari artik calismiyor
-            c.execute(f"UPDATE calistirmalar SET durum='kesildi', bitis=?, neden='motor yeniden basladi' "
-                      f"WHERE durum IN ({','.join('?' * len(db.AKTIF_DURUMLAR))}) AND durum != 'baslatiliyor'",
-                      (db.simdi(), *db.AKTIF_DURUMLAR))
+            # yarim kalmis durdurma: bot durmus sayilir ('calisiyor' kayitlar devam eder, bkz. calistir)
+            c.execute("UPDATE calistirmalar SET durum='durdu', bitis=?, neden='motor yeniden basladi' "
+                      "WHERE durum='durduruluyor'", (db.simdi(),))
         return True
 
-    def _nabiz(self):
+    def nabiz(self):
+        """Motor canli isareti (en fazla NABIZ_SN'de bir yazar). Uzun isler arasinda da cagrilir: isaret
+        MOTOR_ZAMAN_ASIMI_MS'den eski kalirsa panel motoru olu sayip yenisini baslatir."""
         if time.time() - self._son_nabiz >= NABIZ_SN:
             m = db.ayar_oku("motor", {}) or {}
             if m.get("pid") not in (None, self.pid):
@@ -495,54 +537,64 @@ class Motor:
                 elif k["tur"] == "durdur":
                     self.bot_durdur(k["calistirma_id"], (k["veri"] or {}).get("pozisyonlar", "birak"))
                 db.komut_bitti(k["id"])
+                self.nabiz()
             except Exception as e:
                 db.komut_bitti(k["id"], "hata")
                 _log("SISTEM", f"Komut hatasi ({k['tur']} #{k['calistirma_id']}): {str(e)[:200]}")
 
-    def _borsa(self):
-        if self.ex is None:
-            self.ex = demo_borsa()
-            tekrar(self.ex.load_markets)
-            self.rejim = Rejim(self.ex)
-        return self.ex
+    # ---------- borsa baglantilari ----------
+    def kaynak(self, ad) -> Kaynak:
+        if ad not in self.kaynaklar:
+            self.kaynaklar[ad] = Kaynak(ad, log=_log)
+        return self.kaynaklar[ad]
 
-    def _tek_yon(self):
-        """Hesap one-way modda olmali (hesap geneli ayar)."""
-        if self._tek_yon_ok:
-            return
-        try:
-            if self.ex.fetch_position_mode()["hedged"]:
-                self.ex.set_position_mode(False)
-        except ccxt.BaseError as e:
-            raise RuntimeError(f"Hesap one-way moda alinamadi: {e}. Acik pozisyon/emirleri kapatip tekrar dene.")
-        self._tek_yon_ok = True
+    def emir_borsasi(self):
+        """Anahtarli demo baglantisi. Hesap one-way modda olmali (hesap geneli ayar)."""
+        if self.demo is None:
+            ex = demo_borsa()                         # anahtar yoksa SystemExit
+            tekrar(ex.load_markets)
+            self.demo = ex
+        if not self._tek_yon_ok:
+            try:
+                if self.demo.fetch_position_mode()["hedged"]:
+                    self.demo.set_position_mode(False)
+            except ccxt.BaseError as e:
+                raise RuntimeError(f"Hesap one-way moda alinamadi: {e}. Acik pozisyon/emirleri kapatip tekrar dene.")
+            self._tek_yon_ok = True
+        return self.demo
 
+    # ---------- botlar ----------
     def bot_baslat(self, cid):
+        """'baslatiliyor' kaydi: yeni baslatma. 'calisiyor' kaydi: motor yeniden basladi, kaldigi yerden devam."""
         cal = db.satir("SELECT * FROM calistirmalar WHERE id=?", cid)
-        if not cal or cal["durum"] != "baslatiliyor":
+        if not cal or cal["durum"] not in ("baslatiliyor", "calisiyor"):
             return
+        devam = cal["durum"] == "calisiyor"
         try:
-            self._borsa()
-            self._tek_yon()
             b = CanliBot(cal, self)
-            b.semboller, dislanan = b.hesap.hazirla(b.semboller)
+            b.semboller, dislanan = b.hesap.hazirla(b.semboller, b.kayitli)
             if dislanan:
                 b.log(f"UYARI: bu coinlerde zaten pozisyon var, bot dokunmayacak: {', '.join(map(coin, dislanan))}")
-            if not b.semboller:
+            if not b.semboller and not b.hesap.pozlar:
                 raise RuntimeError("islem yapilabilecek coin kalmadi")
         except (Exception, SystemExit) as e:          # demo_borsa() anahtar yoksa SystemExit: motor kapanmasin
-            self.ex = None if isinstance(e, SystemExit) else self.ex
             db.calistirma_durum(cid, "hata", str(e)[:300], bitti=True)
             _log(cal["bot_ad"], f"BASLATILAMADI: {str(e)[:300]}", cid)
             return
         self.botlar[cid] = b
         self._akis_guncelle()
-        db.bakiye_ekle(cid, simdi_ms(), b.hesap.bakiye)
+        if not devam:
+            db.bakiye_ekle(cid, simdi_ms(), b.hesap.bakiye)
         b.son_durum = simdi_ms()
         db.calistirma_durum(cid, "calisiyor")
-        a = b.ayar
-        b.log(f"BASLADI | {b.paket.ad} | {a.zaman_dilimi} | {len(b.semboller)} coin | butce {a.baslangic_bakiye:.0f}$ "
-              f"| risk %{a.risk_yuzde} | maks {a.maks_pozisyon} pozisyon | maks {a.maks_kaldirac}x {a.margin_modu}")
+        a, h = b.ayar, b.hesap
+        mod = f"paper ({b.kaynak} fiyatlari)" if b.paper else "demo"
+        b.log(f"{'DEVAM EDIYOR' if devam else 'BASLADI'} | {mod} | {b.paket.ad} | {a.zaman_dilimi} | "
+              f"{len(b.semboller)} coin | butce {a.baslangic_bakiye:.0f}$ | risk %{a.risk_yuzde} | "
+              f"maks {a.maks_pozisyon} pozisyon | maks {a.maks_kaldirac}x {a.margin_modu}")
+        if devam:
+            b.log(f"Bakiye {h.bakiye:.2f}$ ({len(h.islemler)} kapanan islem), acik pozisyon: "
+                  f"{', '.join(map(coin, h.pozlar)) or 'yok'}")
 
     def bot_durdur(self, cid, pozisyonlar="birak", neden=None):
         b = self.botlar.get(cid)
@@ -554,12 +606,14 @@ class Motor:
         b.log("Durduruluyor...")
         fiyatlar = {}
         try:
-            fiyatlar = _fiyatlar(self.ex, b.semboller)
+            fiyatlar = b.veri.fiyatlar(sorted(b.izlenen()))
         except Exception:
             pass
         h = b.hesap
         if h.pozlar:
-            if pozisyonlar == "kapat":
+            if pozisyonlar == "kapat" or b.paper:       # sanal pozisyon bot olmadan yasayamaz
+                if b.paper:
+                    h.son_fiyat.update(fiyatlar)
                 for s in list(h.pozlar):
                     try:
                         h.kapat(s, simdi_ms(), "ELLE (bot kapanisi)")
@@ -577,69 +631,57 @@ class Motor:
         db.calistirma_durum(cid, "durdu", neden, bitti=True)
         b.log("DURDU")
 
-    # ---------- akis ----------
+    # ---------- akis / fiyatlar ----------
     def _akis_guncelle(self):
-        semboller = sorted({s for b in self.botlar.values() for s in b.semboller})
-        tfler = sorted({tf for b in self.botlar.values() for tf in (b.ayar.zaman_dilimi, b.ayar.ust_zaman_dilimi)},
-                       key=lambda x: TF_MS[x])
-        anahtar = (tuple(semboller), tuple(tfler))
-        if anahtar == self.akis_anahtar:
-            return
-        eski = self.akis
-        self.akis, self.akis_anahtar = None, anahtar
-        if semboller:
-            yeni = Akis(self.ex, semboller, tfler, log=lambda k, m: _log(k, m))
-            if eski is not None:
-                yeni.devral(eski)
-            yeni.baslat()
-            self.akis = yeni
-            self.uyari = {"baslangic": time.time()}
-        if eski is not None:
-            eski.durdur()
+        for ad, k in self.kaynaklar.items():
+            botlar = [b for b in self.botlar.values() if b.kaynak == ad]
+            k.akis_guncelle({s for b in botlar for s in b.izlenen()},
+                            {tf for b in botlar for tf in (b.ayar.zaman_dilimi, b.ayar.ust_zaman_dilimi)})
 
-    def _anlik_fiyatlar(self, semboller) -> dict:
-        """Websocket fiyatlari; akis bayatsa REST'e duser (ccxt hatasini yukari iletir)."""
-        akis, uyari = self.akis, self.uyari
-        if akis is not None and not akis.bayat():
-            if uyari.get("rest"):
-                _log("SISTEM", "Websocket fiyat akisi geri geldi")
-                uyari["rest"] = False
-            fiyatlar = akis.fiyatlar()
-            eksik = [s for s in semboller if s not in fiyatlar]       # henuz hic islem gormemis coinler
-            if eksik and time.time() - uyari.get("eksik_t", 0) > HATA_BEKLE_SN:
-                uyari["eksik_t"] = time.time()
-                uyari["eksik"] = _fiyatlar(self.ex, eksik)
-            return {**uyari.get("eksik", {}), **fiyatlar}
-        if not uyari.get("rest") and time.time() - uyari.get("baslangic", 0) > 20:
-            _log("SISTEM", "UYARI: websocket fiyat akisi yok, fiyatlar REST ile aliniyor")
-            uyari["rest"] = True
-        return _fiyatlar(self.ex, semboller)
+    def _piyasa(self) -> dict:
+        """Kaynak basina (fiyatlar, son turdan beri en dusuk / en yuksek fiyatlar)."""
+        out = {}
+        for ad, k in self.kaynaklar.items():
+            semboller = {s for b in self.botlar.values() if b.kaynak == ad for s in b.izlenen()}
+            if semboller:
+                out[ad] = (k.fiyatlar(sorted(semboller)), k.araliklar())
+        return out
 
-    # ---------- hesap geneli ----------
-    def _senkron(self, fiyatlar, t):
-        """Tum botlarin acik pozisyonlari icin tek REST sorgusu."""
-        pozlu = [s for b in self.botlar.values() for s in b.hesap.pozlar]
-        if not pozlu or time.time() - self._son_senkron < SENKRON_SN:
+    # ---------- cikislar ----------
+    def _cikislar(self, piyasa, t):
+        """Paper: cikislari motor uygular (her turda). Demo: cikislari borsadaki emirler yapar; burada kapananlar
+        kaydedilir ve zaman stopu uygulanir (tum demo botlar icin tek REST sorgusu, en fazla SENKRON_SN'de bir)."""
+        for b in self.botlar.values():
+            if b.paper and b.hesap.pozlar:
+                try:
+                    b.hesap.senkron(*piyasa.get(b.kaynak, ({}, {})), t)
+                except Exception as e:
+                    b.log(f"Cikis kontrolu hatasi: {str(e)[:150]}")
+        demo = [b for b in self.botlar.values() if not b.paper and b.hesap.pozlar]
+        if not demo or time.time() - self._son_senkron < SENKRON_SN:
             return
         self._son_senkron = time.time()
-        acik = {p["symbol"] for p in tekrar(self.ex.fetch_positions, pozlu) if float(p.get("contracts") or 0) > 0}
-        for b in list(self.botlar.values()):
+        pozlu = [s for b in demo for s in b.hesap.pozlar]
+        acik = {p["symbol"] for p in tekrar(self.demo.fetch_positions, pozlu) if float(p.get("contracts") or 0) > 0}
+        fiyatlar = piyasa.get("demo", ({}, {}))[0]
+        for b in demo:
             try:
                 b.hesap.senkron(acik, fiyatlar, t)
             except Exception as e:
                 b.log(f"Cikis kontrolu hatasi: {str(e)[:150]}")
 
+    # ---------- hesap geneli ----------
     def _hesap_limiti(self, t):
-        """Genel ayar 'hesap_gunluk_zarar_limiti' (%): hesap ozvarligi gun basina gore bu kadar duserse
-        o gun (UTC) hicbir bot yeni pozisyon acmaz. Panelden degisince hemen gecerli (yeniden baslatma yok)."""
-        if time.time() - self._son_limit < HESAP_LIMIT_SN:
+        """Genel ayar 'hesap_gunluk_zarar_limiti' (%): demo hesap ozvarligi gun basina gore bu kadar duserse
+        o gun (UTC) hicbir demo bot yeni pozisyon acmaz. Panelden degisince hemen gecerli (yeniden baslatma yok)."""
+        if self.demo is None or time.time() - self._son_limit < HESAP_LIMIT_SN:
             return
         self._son_limit = time.time()
         limit = (db.ayar_oku("genel", {}) or {}).get("hesap_gunluk_zarar_limiti")
         gun = t // GUN_MS
         d = db.ayar_oku("hesap_gun", {}) or {}
         try:
-            ov = hesap_ozvarligi(self.ex)
+            ov = hesap_ozvarligi(self.demo)
         except Exception as e:
             _log("SISTEM", f"Hesap ozvarligi okunamadi: {str(e)[:120]}")
             return
@@ -649,7 +691,7 @@ class Motor:
         if limit and not d["kilit"] and d["bas"] > 0 and ov <= d["bas"] * (1 - float(limit) / 100):
             d["kilit"] = True
             _log("SISTEM", f"HESAP GUNLUK ZARAR LIMITI doldu (%{limit}: {d['bas']:.2f}$ -> {ov:.2f}$). "
-                           f"Bugun (UTC) hicbir bot yeni pozisyon acmayacak.")
+                           f"Bugun (UTC) hicbir demo bot yeni pozisyon acmayacak.")
         db.ayar_yaz("hesap_gun", d)
         self.hesap_kilit = bool(limit) and d["kilit"]
 
@@ -661,16 +703,18 @@ class Motor:
         _log("SISTEM", f"Motor basladi (pid {self.pid})")
         signal.signal(signal.SIGTERM, _sigterm)
         try:
+            for r in db.satirlar("SELECT id FROM calistirmalar WHERE durum='calisiyor' ORDER BY id"):
+                self.bot_baslat(r["id"])                    # onceki motordan kalan botlar: devam
+                self.nabiz()
             while True:
-                self._nabiz()
+                self.nabiz()
                 self._komutlar()
                 if not self.botlar:
                     time.sleep(DONGU_SN)
                     continue
                 t = simdi_ms()
-                semboller = sorted({s for b in self.botlar.values() for s in b.semboller})
                 try:
-                    fiyatlar = self._anlik_fiyatlar(semboller)
+                    piyasa = self._piyasa()
                 except ccxt.BaseError as e:
                     _log("SISTEM", f"Fiyatlar alinamadi, tekrar denenecek: {str(e)[:120]}")
                     self._bekle(HATA_BEKLE_SN)
@@ -680,25 +724,26 @@ class Motor:
                 except Exception as e:
                     _log("SISTEM", f"Hesap limiti kontrol hatasi: {str(e)[:150]}")
                 try:
-                    self._senkron(fiyatlar, t)
+                    self._cikislar(piyasa, t)
                 except Exception as e:
                     _log("SISTEM", f"Pozisyon senkron hatasi: {str(e)[:150]}")
                 for b in list(self.botlar.values()):
                     try:
-                        b.tur(fiyatlar, t)
+                        b.tur(piyasa.get(b.kaynak, ({}, {}))[0], t)
                     except Exception as e:
                         b.log(f"Hata: {str(e)[:200]}")
                 time.sleep(DONGU_SN)
         except (KeyboardInterrupt, SystemExit) as e:
             _log("SISTEM", f"Motor kapaniyor{': ' + str(e) if isinstance(e, SystemExit) and e.code else ''}. "
-                           f"Pozisyonlar acik birakiliyor (SL/TP/trailing borsada).")
-            for cid in list(self.botlar):
+                           f"Calisan botlar motor yeniden baslayinca kaldiklari yerden devam eder "
+                           f"(demo pozisyonlarini borsadaki SL/TP/trailing korur).")
+            for b in self.botlar.values():
                 try:
-                    self.bot_durdur(cid, "birak", "motor kapandi")
+                    b.hesap.pozlari_sakla()
                 except Exception:
                     pass
-            if self.akis is not None:
-                self.akis.durdur()
+            for k in self.kaynaklar.values():
+                k.durdur()
             m = db.ayar_oku("motor", {}) or {}
             if m.get("pid") == self.pid:
                 db.ayar_yaz("motor", {**m, "nabiz": None})
@@ -706,7 +751,7 @@ class Motor:
     def _bekle(self, sn):
         bitis = time.time() + sn
         while time.time() < bitis:
-            self._nabiz()
+            self.nabiz()
             self._komutlar()
             time.sleep(min(1.0, max(0.0, bitis - time.time())))
 

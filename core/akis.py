@@ -1,9 +1,10 @@
 """Websocket fiyat ve mum akisi (motorun tum calisan botlari icin tek akis). Arka plandaki bir thread'de asyncio + aiohttp ile calisir (ccxt'nin bagimliligi,
 ek paket yok). Ana dongu (canli.py) senkron kalir; buradan anlik fiyati ve kapanmis mumlari okur.
 
-Adres: wss://fstream.binancefuture.com/stream (2026-12'de denendi) -> demo borsanin KENDI fiyatlari. Emirler
-orada dolar ve stoplar demo fiyatina gore calisir; gercek piyasadan biraz farkli olabilir.
-(Gercek piyasanin adresi wss://fstream.binance.com/market/stream; eski /stream adresi artik sadece bookTicker verir.)
+Her fiyat kaynaginin (core/kaynak.py) kendi akisi vardir:
+  demo  : wss://fstream.binancefuture.com/stream (2026-12'de denendi) -> demo borsanin KENDI fiyatlari. Emirler
+          orada dolar ve stoplar demo fiyatina gore calisir; gercek piyasadan biraz farkli olabilir.
+  gercek: wss://fstream.binance.com/market/stream (eski /stream adresi artik sadece bookTicker verir).
 Akis koparsa veya bir mum kacirilirsa canli.py REST ile tamamlar: websocket hizlandirici, tek kaynak degil."""
 import asyncio
 import json
@@ -16,19 +17,21 @@ import pandas as pd
 
 from .veri import SUTUNLAR, TF_MS
 
-ADRES = "wss://fstream.binancefuture.com/stream?streams="
+ADRESLER = {"demo": "wss://fstream.binancefuture.com/stream?streams=",
+            "gercek": "wss://fstream.binance.com/market/stream?streams="}
 BAGLANTI_BASI_STREAM = 60     # tek baglantidaki stream sayisi (URL kisa kalsin, kopma etkisi sinirli olsun)
 MUM_SAKLA = 1000              # (sembol, zaman dilimi) basina bellekte tutulan kapanmis mum
 
 
 class Akis:
-    def __init__(self, ex, semboller, zaman_dilimleri, log=print):
+    def __init__(self, ex, semboller, zaman_dilimleri, kaynak="demo", log=print):
         self.log = log
-        self.adres = ADRES
+        self.adres = ADRESLER[kaynak]
         self.id2s = {ex.markets[s]["id"]: s for s in semboller}
         self.tfler = sorted(set(zaman_dilimleri), key=lambda x: TF_MS[x])
         self._kilit = threading.Lock()
         self._fiyat: dict = {}         # sembol -> son islem fiyati
+        self._aralik: dict = {}        # sembol -> [en dusuk, en yuksek] islem fiyati (son aralik_al'dan beri)
         self._mum: dict = {}           # (sembol, tf) -> deque[[t, o, h, l, c, v]] (sadece kapanmis mumlar)
         self.son_mesaj = 0.0           # time.time()
         self._dur = threading.Event()
@@ -49,6 +52,12 @@ class Akis:
     def fiyatlar(self) -> dict:
         with self._kilit:
             return dict(self._fiyat)
+
+    def aralik_al(self) -> dict:
+        """Son cagridan beri gorulen en dusuk / en yuksek fiyatlar (paper: iki okuma arasindaki igneler kacmasin)."""
+        with self._kilit:
+            a, self._aralik = self._aralik, {}
+        return a
 
     def mumlar(self, sembol: str, tf: str, kapali: int):
         """Son kapanan mumu `kapali` (acilis zamani, ms) olan DataFrame; bellekte yoksa veya henuz gelmediyse None."""
@@ -126,7 +135,9 @@ class Akis:
         with self._kilit:
             self.son_mesaj = time.time()
             if tur == "aggTrade":
-                self._fiyat[s] = float(v["p"])
+                p = self._fiyat[s] = float(v["p"])
+                a = self._aralik.setdefault(s, [p, p])
+                a[0], a[1] = min(a[0], p), max(a[1], p)
             elif tur == "kline":
                 k = v["k"]
                 if not k.get("x"):                     # sadece kapanmis mum
