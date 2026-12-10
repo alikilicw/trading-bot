@@ -137,6 +137,20 @@ textarea.json{width:100%;min-height:260px;padding:10px;border:1px solid var(--ci
 details summary{cursor:pointer;color:var(--ana-k);margin-bottom:10px}
 .deg{font-size:12px}.deg b{font-weight:600}
 
+/* parametre gruplari */
+details.grup{border:1px solid var(--cizgi);border-radius:10px;background:rgba(255,255,255,.012);margin-top:14px}
+details.grup>summary{list-style:none;display:flex;align-items:center;gap:10px;padding:12px 16px;cursor:pointer;color:var(--fg);font-weight:650;font-size:14px;margin:0;user-select:none}
+details.grup>summary::-webkit-details-marker{display:none}
+details.grup>summary::before{content:"";width:7px;height:7px;border-right:2px solid var(--mut);border-bottom:2px solid var(--mut);transform:rotate(-45deg);transition:transform .15s;margin-right:2px}
+details.grup[open]>summary::before{transform:rotate(45deg)}
+details.grup>summary:hover{background:rgba(255,255,255,.02);border-radius:10px}
+details.grup[open]>summary{border-bottom:1px solid var(--cizgi);border-radius:10px 10px 0 0}
+.grup-bilgi{margin-left:auto;font-size:12px;font-weight:500;color:var(--mut)}.sari-yazi{color:var(--sari)}
+details.grup>.form{padding:14px 16px 16px}
+details.grup h4{font-size:12px;font-weight:600;color:var(--ana-k);margin:0;padding:14px 16px 0;letter-spacing:.02em}
+details.grup h4+.form{padding-top:10px}
+details.grup .form+h4{border-top:1px dashed var(--cizgi);margin-top:2px}
+
 /* coin secici */
 .cs{position:relative}
 .cs-secili{display:flex;flex-wrap:wrap;gap:6px;min-height:38px;padding:6px;border:1px solid var(--cizgi2);border-radius:8px;background:var(--kod)}
@@ -197,7 +211,7 @@ details summary{cursor:pointer;color:var(--ana-k);margin-bottom:10px}
 const $ = s => document.querySelector(s);
 const $$ = s => document.querySelectorAll(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const S = {sekme: "botlar", kat: {}, tf: [], botlar: [], secBot: null, secStr: null, secCal: null, logId: null, logSon: 0, jsonAcik: false, coinVeri: {}};
+const S = {sekme: "botlar", kat: {}, tf: [], botlar: [], secBot: null, secStr: null, secCal: null, logId: null, logSon: 0, jsonAcik: false, coinVeri: {}, kapali: {}};
 const DURUM = {baslatiliyor: "Başlatılıyor", calisiyor: "Çalışıyor", durduruluyor: "Durduruluyor", durdu: "Durdu", hata: "Hata", kesildi: "Kesildi"};
 const AKTIF = ["baslatiliyor", "calisiyor", "durduruluyor"];
 
@@ -267,20 +281,36 @@ function alanHtml(f, on, opt = {}) {
   else if (f.tip === "liste") inp = `<div class="cs" data-cs="${id}"></div><input type="hidden" id="${id}" value="${esc((f.deger || []).join(","))}">`;
   else if (f.tip === "int" || f.tip === "float") inp = `<input type="number" id="${id}" value="${f.deger ?? ""}" step="${f.adim ?? "any"}" ${f.min != null ? `min="${f.min}"` : ""} ${f.max != null ? `max="${f.max}"` : ""} ${f.bos_olabilir ? 'placeholder="boş = kapalı"' : ""}>`;
   else inp = `<input type="text" id="${id}" value="${esc(f.deger ?? "")}">`;
-  const farkli = opt.isaretsiz ? false : opt.referans ? f.farkli : fmt(f.deger) !== fmt(f.varsayilan);
+  const farkli = farkliMi(f, opt);
   const ref = opt.referans ? `strateji: ${esc(fmt(f.referans))}` : `kod varsayılanı: ${esc(fmt(f.varsayilan))}`;
   return `<div class="alan ${farkli ? "farkli" : ""} ${f.tip === "liste" ? "tam-satir" : ""}"><label for="${id}" title="${esc(f.ad)}">${esc(f.etiket)}</label>${inp}
     <div class="ip">${esc(f.aciklama || "")}${f.aciklama ? " &middot; " : ""}${ref}${opt.ek?.[f.ad] || ""}</div></div>`;
 }
+const farkliMi = (f, opt) => opt.isaretsiz ? false : opt.referans ? !!f.farkli : fmt(f.deger) !== fmt(f.varsayilan);
+const katAd = k => S.kat[k] ? S.kat[k].filter(Boolean).join(" · ") : k;
+/* Alanlar KATEGORILER'deki gruba gore katlanir kutulara, her kutunun icinde alt basliklara ayrilir.
+   Kapatilan gruplar (S.kapali) yeniden cizimde kapali kalir. Bilinmeyen kategori "Diğer" grubuna duser. */
 function kategoriHtml(alanlar, on, opt) {
-  const g = {}; alanlar.forEach(f => (g[f.kategori] = g[f.kategori] || []).push(f));
-  return Object.keys(S.kat).filter(k => g[k]).map(k => `<h3>${esc(S.kat[k])}</h3><div class="form">${g[k].map(f => alanHtml(f, on, opt)).join("")}</div>`).join("");
+  const gruplar = new Map();
+  for (const k of [...Object.keys(S.kat), ...new Set(alanlar.map(f => f.kategori))]) {
+    const l = alanlar.filter(f => f.kategori === k); if (!l.length) continue;
+    const [grup, alt] = S.kat[k] || ["Diğer", k];
+    if (!gruplar.has(grup)) gruplar.set(grup, []);
+    if (!gruplar.get(grup).some(x => x.k === k)) gruplar.get(grup).push({k, alt, l});
+  }
+  return [...gruplar].map(([grup, altlar]) => {
+    const tum = altlar.flatMap(a => a.l), fark = tum.filter(f => farkliMi(f, opt)).length;
+    return `<details class="grup" data-g="${esc(grup)}" ${S.kapali[grup] ? "" : "open"}><summary><span>${esc(grup)}</span>
+      <span class="grup-bilgi">${tum.length} ayar${fark ? ` · <span class="sari-yazi">${fark} farklı</span>` : ""}</span></summary>
+      ${altlar.map(a => `${a.alt && altlar.length > 1 ? `<h4>${esc(a.alt)}</h4>` : ""}<div class="form">${a.l.map(f => alanHtml(f, on, opt)).join("")}</div>`).join("")}</details>`;
+  }).join("");
 }
+document.addEventListener("toggle", e => { if (e.target.matches?.("details.grup")) S.kapali[e.target.dataset.g] = !e.target.open; }, true);
 function formOku(alanlar, on) { const o = {};
   alanlar.forEach(f => { const e = $(`#${on}_${f.ad}`); if (!e) return; o[f.ad] = f.tip === "bool" ? e.checked : e.value; }); return o; }
 function farkTablosu(d) {
   return `<table class="deg"><thead><tr><th>Parametre</th><th>Kategori</th><th>Şu an</th><th>Yeni</th></tr></thead><tbody>
-    ${d.map(x => `<tr><td>${esc(x.etiket)} <span class="mut">${esc(x.ad)}</span></td><td>${esc(S.kat[x.kategori] || x.kategori)}</td><td>${esc(fmt(x.eski))}</td><td><b>${esc(fmt(x.yeni))}</b></td></tr>`).join("")}</tbody></table>`;
+    ${d.map(x => `<tr><td>${esc(x.etiket)} <span class="mut">${esc(x.ad)}</span></td><td>${esc(katAd(x.kategori))}</td><td>${esc(fmt(x.eski))}</td><td><b>${esc(fmt(x.yeni))}</b></td></tr>`).join("")}</tbody></table>`;
 }
 /* Strateji degisikligi: once fark listesi (onay:false), sonra kullanici onaylarsa ayni istek onay:true ile. */
 async function onayliStrateji(yol, govde, baslik, sonra) {

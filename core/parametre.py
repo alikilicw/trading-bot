@@ -25,14 +25,21 @@ STRATEJI_KLASORU = os.path.join(KOK, "stratejiler")
 AD_KALIBI = re.compile(r"^[a-z][a-z0-9_]{1,30}$")
 COIN_KALIBI = re.compile(r"^[A-Z0-9]{1,20}$")
 
-KATEGORILER = {                       # sira paneldeki siradir
-    "sinyal": "Sinyal",
-    "zaman": "Zaman dilimi",
-    "giris": "Giriş kuralları",
-    "risk": "Risk ve boyut",
-    "cikis": "Çıkış (SL / TP / trailing)",
-    "maliyet": "Maliyet tahmini",
-    "bot": "Bot: hesap kullanımı",
+# kategori -> (grup, alt baslik). Sira paneldeki siradir; panel ayni gruptakileri tek bir katlanir kutuda gosterir.
+KATEGORILER = {
+    "zaman": ("Sinyal", "Zaman dilimi"),
+    "sinyal": ("Sinyal", "Strateji parametreleri"),
+    "giris": ("Giriş", "Pozisyon sınırları"),
+    "giris_filtre": ("Giriş", "Bekleme ve filtreler"),
+    "risk": ("Risk", "Pozisyon boyutu"),
+    "fren": ("Risk", "Zarar korumaları"),
+    "stop": ("Çıkış", "Stop loss"),
+    "koruma": ("Çıkış", "Kârı koruma (kademe / trailing)"),
+    "tp": ("Çıkış", "Kâr alma ve süre"),
+    "maliyet": ("Maliyet tahmini", ""),
+    "bot_mod": ("Bot", "Mod"),
+    "bot_coin": ("Bot", "Coinler"),
+    "bot_hesap": ("Bot", "Bütçe ve marjin"),
 }
 
 
@@ -71,30 +78,30 @@ MOTOR_PARAMETRELERI = dict([
     _P("ust_zaman_dilimi", "zaman", "Üst zaman dilimi", "Trend filtresi için", sec=TFLER),
     _P("maks_pozisyon", "giris", "Maks. açık pozisyon", "", 1, 500, 1),
     _P("ayni_yon_maks", "giris", "Aynı yönde maks.", "Aynı anda en fazla kaç LONG (ya da SHORT)", 1, 500, 1),
-    _P("bekleme_mum", "giris", "Bekleme (mum)", "Kapanıştan sonra aynı coinde bu kadar mum bekle", 0, 100000, 1),
-    _P("funding_esik", "giris", "Funding eşiği %", "Boş = kapalı. Örnek 0.05: funding > %0.05 iken LONG açma",
+    _P("bekleme_mum", "giris_filtre", "Bekleme (mum)", "Kapanıştan sonra aynı coinde bu kadar mum bekle", 0, 100000, 1),
+    _P("funding_esik", "giris_filtre", "Funding eşiği %", "Boş = kapalı. Örnek 0.05: funding > %0.05 iken LONG açma",
        0, 10, 0.01, tip="float", bos=True),
     _P("risk_yuzde", "risk", "İşlem başı risk %", "Stop olursa bütçenin yüzde kaçı kaybedilir", 0.01, 100, 0.05),
     _P("bilesik", "risk", "Bileşik büyüme", "Açık: risk güncel bakiyeye göre. Kapalı: bütçeye göre"),
-    _P("gunluk_zarar_limiti", "risk", "Günlük zarar limiti %", "Dolunca o gün (UTC) yeni pozisyon açılmaz. Boş = kapalı",
+    _P("gunluk_zarar_limiti", "fren", "Günlük zarar limiti %", "Dolunca o gün (UTC) yeni pozisyon açılmaz. Boş = kapalı",
        0.1, 100, 0.5, tip="float", bos=True),
-    _P("fren_zarar_serisi", "risk", "Zarar freni (seri)",
+    _P("fren_zarar_serisi", "fren", "Zarar freni (seri)",
        "Üst üste bu kadar zararlı işlemden sonra yeni pozisyon açma. Boş = kapalı", 1, 1000, 1, tip="int", bos=True),
-    _P("fren_saat", "risk", "Fren süresi (saat)", "Zarar freni devreye girince bu kadar saat yeni pozisyon yok",
+    _P("fren_saat", "fren", "Fren süresi (saat)", "Zarar freni devreye girince bu kadar saat yeni pozisyon yok",
        0.1, 10000, 0.5),
-    _P("atr_periyot", "cikis", "ATR periyodu", "SL / TP / trailing mesafelerinin ölçüsü", 2, 500, 1),
-    _P("sl_atr", "cikis", "Stop (ATR)", "Girişin kaç ATR aleyhine stop", 0.05, 50, 0.1),
-    _P("min_sl_yuzde", "cikis", "Min. stop %", "Stop mesafesi en az", 0.01, 50, 0.05),
-    _P("maks_sl_yuzde", "cikis", "Maks. stop %", "Stop mesafesi en fazla", 0.01, 90, 0.1),
-    _P("tp_atr", "cikis", "Take profit (ATR)", "0 = TP yok, sadece trailing", 0, 100, 0.1),
-    _P("tp_limit", "cikis", "TP limit emir", "Açık: TP maker komisyonuyla, kaymasız"),
-    _P("stop_kademeleri", "cikis", "Kademeli stop (ATR)",
+    _P("atr_periyot", "stop", "ATR periyodu", "SL / TP / trailing mesafelerinin ölçüsü", 2, 500, 1),
+    _P("sl_atr", "stop", "Stop (ATR)", "Girişin kaç ATR aleyhine stop", 0.05, 50, 0.1),
+    _P("min_sl_yuzde", "stop", "Min. stop %", "Stop mesafesi en az", 0.01, 50, 0.05),
+    _P("maks_sl_yuzde", "stop", "Maks. stop %", "Stop mesafesi en fazla", 0.01, 90, 0.1),
+    _P("tp_atr", "tp", "Take profit (ATR)", "0 = TP yok, sadece trailing", 0, 100, 0.1),
+    _P("tp_limit", "tp", "TP limit emir", "Açık: TP maker komisyonuyla, kaymasız"),
+    _P("stop_kademeleri", "koruma", "Kademeli stop (ATR)",
        "tetik:SL çiftleri, ör. 1:0, 2:1 → kâr 1 ATR olunca SL başa baş (maliyet dahil), 2 ATR olunca +1 ATR kâra. "
        "Boş = kapalı. Son aşama trailing", tip="kademe"),
-    _P("trail_baslangic_atr", "cikis", "Trailing başlangıcı (ATR)", "Kâr bu kadar ATR olunca başlar", 0, 100, 0.1),
-    _P("trail_mesafe_atr", "cikis", "Trailing mesafesi (ATR)",
+    _P("trail_baslangic_atr", "koruma", "Trailing başlangıcı (ATR)", "Kâr bu kadar ATR olunca başlar", 0, 100, 0.1),
+    _P("trail_mesafe_atr", "koruma", "Trailing mesafesi (ATR)",
        "En iyi fiyattan bu kadar geri gelince kapatır (borsa sınırı %0.1-5)", 0.01, 100, 0.1),
-    _P("zaman_stopu_mum", "cikis", "Zaman stopu (mum)", "Bu kadar mum sonra hâlâ açıksa kapat", 1, 1000000, 1),
+    _P("zaman_stopu_mum", "tp", "Zaman stopu (mum)", "Bu kadar mum sonra hâlâ açıksa kapat", 1, 1000000, 1),
     _P("komisyon", "maliyet", "Taker komisyon", "Pozisyon boyutunda maliyet payı. 0.0005 = %0.05", 0, 0.05, 0.0001),
     _P("kayma", "maliyet", "Tahmini kayma", "Pozisyon boyutunda maliyet payı. 0.0002 = %0.02", 0, 0.05, 0.0001),
 ])
@@ -102,21 +109,21 @@ MOTOR_PARAMETRELERI = dict([
 # Sadece botta olan ayarlar (stratejide yok)
 BOT_PARAMETRELERI = {
     "mod": Param(_V.mod, aciklama="demo: demo.binance.com hesabında gerçek emir. paper: sanal işlem, emir yok "
-                 "(coin kilidi yok, API anahtarı gerekmez)", secenekler=["demo", "paper"], kategori="bot", etiket="Mod"),
+                 "(coin kilidi yok, API anahtarı gerekmez)", secenekler=["demo", "paper"], kategori="bot_mod", etiket="Mod"),
     "fiyat_kaynagi": Param(_V.fiyat_kaynagi, aciklama="Sadece paper: fiyatlar gerçek Binance'ten mi, demo borsadan mı",
-                           secenekler=["gercek", "demo"], kategori="bot", etiket="Fiyat kaynağı (paper)"),
+                           secenekler=["gercek", "demo"], kategori="bot_mod", etiket="Fiyat kaynağı (paper)"),
     "coinler": Param([], aciklama="Botun işlem yapacağı coinler. Çalışan başka bir demo botta olan coin kullanılamaz "
                      "(paper botlarda kilit yok)",
-                     kategori="bot", etiket="Coinler", tip_="liste"),
+                     kategori="bot_coin", etiket="Coinler", tip_="liste"),
     "coin_tanimi": Param(_V.coin_tanimi, aciklama="top20, top30_alt gibi (BTC/ETH hariç: _alt). Doluysa coin listesi "
                          "başlatınca ve sonra her gün hacme göre yeniden seçilir, Coinler alanı kullanılmaz. Boş = Coinler",
-                         kategori="bot", etiket="Dinamik coin listesi"),
+                         kategori="bot_coin", etiket="Dinamik coin listesi"),
     "baslangic_bakiye": Param(_V.baslangic_bakiye, 10, 1e9, 50, "Botun demo hesaptaki sanal bakiyesi; risk buna göre",
-                              kategori="bot", etiket="Bütçe (USDT)"),
+                              kategori="bot_hesap", etiket="Bütçe (USDT)"),
     "maks_kaldirac": Param(_V.maks_kaldirac, 1, 125, 1, "Üst sınır; likidasyon her zaman stoptan en az 2 kat uzakta "
-                           "tutulur. Coinin borsadaki sınırını aşamaz", kategori="bot", etiket="Maks. kaldıraç"),
+                           "tutulur. Coinin borsadaki sınırını aşamaz", kategori="bot_hesap", etiket="Maks. kaldıraç"),
     "margin_modu": Param(_V.margin_modu, aciklama="isolated: her pozisyon kendi marjiniyle. cross: ortak marjin",
-                         secenekler=["isolated", "cross"], kategori="bot", etiket="Margin modu"),
+                         secenekler=["isolated", "cross"], kategori="bot_hesap", etiket="Margin modu"),
 }
 
 
