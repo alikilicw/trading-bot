@@ -8,3 +8,5 @@ data/
 # Claude Code proje notlari (sadece yerel)
 CLAUDE.md
 .claude
+# standart arastirma veri seti (python arastirma/veriseti.py olustur): git e girmez
+arastirma/veri_seti/

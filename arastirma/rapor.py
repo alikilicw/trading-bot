@@ -5,10 +5,8 @@ import json
 import os
 import sys
 
-import pandas as pd
-
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from arastirma.veri import KOK, VERI_DIZIN  # noqa: E402
+from arastirma.veri import KOK, mumlar  # noqa: E402
 
 DIZIN = os.path.join(KOK, "sonuclar", "arastirma")
 
@@ -18,7 +16,7 @@ def olustur(coin="SOL"):
         s = json.load(f)
     yorum_yol = os.path.join(DIZIN, f"{coin}_yorum.json")
     yorum = json.load(open(yorum_yol, encoding="utf-8")) if os.path.exists(yorum_yol) else {}
-    df = pd.read_csv(os.path.join(VERI_DIZIN, f"{coin}_15m.csv.gz"))
+    df = mumlar(coin, "15m")
     df = df[df["t"] >= df["t"].max() - 366 * 86_400_000]
     mum = {"t": (df["t"] // 1000).tolist(), "o": df["o"].tolist(), "h": df["h"].tolist(),
            "l": df["l"].tolist(), "c": df["c"].tolist()}
