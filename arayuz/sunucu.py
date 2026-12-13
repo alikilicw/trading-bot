@@ -297,6 +297,82 @@ def bot_baslat(bot_id, onay: bool):
     return {"tamam": True, "calistirma_id": cid}
 
 
+# ---------------- acik pozisyonlar (bot detayi, canli) ----------------
+_FIYAT = {}                 # kaynak -> {"ex", "t", "fiyat": {sembol: son fiyat}}
+_FIYAT_KILIT = threading.Lock()
+FIYAT_ONBELLEK_SN = 3
+
+
+def _fiyatlar(kaynak: str) -> dict:
+    """Tum USDT-M son fiyatlari (tek hafif istek, anahtarsiz). kaynak: gercek | demo. 3 sn onbellek."""
+    import ccxt
+    from core.veri import acik_borsa, tekrar
+    with _FIYAT_KILIT:
+        o = _FIYAT.get(kaynak)
+        if o and time.time() - o["t"] < FIYAT_ONBELLEK_SN:
+            return o["fiyat"]
+        ex = o["ex"] if o else None
+        if ex is None:
+            ex = acik_borsa() if kaynak == "gercek" else ccxt.binanceusdm({"enableRateLimit": True})
+            if kaynak != "gercek":
+                ex.enable_demo_trading(True)
+            tekrar(ex.load_markets)
+        ham = tekrar(ex.fapiPublicGetTickerPrice)
+        idler = ex.markets_by_id
+        fiyat = {}
+        for r in ham:
+            m = idler.get(r["symbol"])
+            if m:
+                fiyat[(m[0] if isinstance(m, list) else m)["symbol"]] = float(r["price"])
+        _FIYAT[kaynak] = {"ex": ex, "t": time.time(), "fiyat": fiyat}
+        return fiyat
+
+
+def acik_pozisyonlar(cid) -> dict:
+    """Calisan botun motorun kaydettigi acik pozisyonlari + anlik fiyatla K/Z ve ozvarlik.
+    Pozisyonlar degistikce (ve en gec 15 dk'da bir) kaydedilir; fiyat panelden anlik alinir."""
+    r = db.satir("SELECT durum, mod, pozisyonlar, ayarlar FROM calistirmalar WHERE id=?", int(cid))
+    if not r:
+        raise Hata("calistirma bulunamadi", 404)
+    ba = db.oku_json(r["ayarlar"], {}).get("bot_ayar") or {}
+    kayit = db.oku_json(r["pozisyonlar"], {}) or {}
+    meta = kayit.pop("_meta", None)
+    kaynak = _kaynak({"mod": r["mod"] or ba.get("mod"), "fiyat_kaynagi": ba.get("fiyat_kaynagi")})
+    gerceklesen = float(db.satir("SELECT COALESCE(SUM(net), 0) AS n FROM islemler WHERE calistirma_id=?",
+                                 int(cid))["n"])
+    bakiye = float(ba.get("baslangic_bakiye") or 0) + gerceklesen
+    hata, fiyat = None, {}
+    if kayit:
+        try:
+            fiyat = _fiyatlar(kaynak)
+        except Exception as e:
+            hata = f"Fiyat alınamadı: {str(e)[:120]}"
+    simdi = db.simdi()
+    poz, acik_kz, buyukluk = [], 0.0, 0.0
+    for s, d in kayit.items():
+        yon, adet, giris = int(d["yon"]), float(d["adet"]), float(d["giris"])
+        px = fiyat.get(s)
+        kom = float(d.get("komisyon", d.get("giris_komisyon")) or 0)
+        fon = float(d.get("funding") or 0)
+        kz = yon * (px - giris) * adet if px else None
+        net = kz - kom - fon if kz is not None else None
+        acik_kz += net or 0.0
+        buyukluk += adet * (px or giris)
+        poz.append({"coin": coin(s), "yon": "LONG" if yon == 1 else "SHORT", "adet": adet, "giris": giris,
+                    "fiyat": px, "buyukluk": round(adet * (px or giris), 2),
+                    "kz": None if kz is None else round(kz, 4),
+                    "kz_yuzde": None if kz is None else round(yon * (px / giris - 1) * 100, 3),
+                    "maliyet": round(kom + fon, 4), "funding": round(fon, 4), "net": None if net is None else round(net, 4),
+                    "sl": d.get("sl"), "tp": d.get("tp"), "sure_saat": round((simdi - int(d["giris_t"])) / 3_600_000, 1)})
+    poz.sort(key=lambda x: (x["yon"], x["coin"]))
+    ozv = bakiye + acik_kz
+    return {"durum": r["durum"], "kaynak": kaynak, "pozisyonlar": poz, "bakiye": round(bakiye, 2),
+            "gerceklesen": round(gerceklesen, 2), "acik_kz": round(acik_kz, 2), "ozvarlik": round(ozv, 2),
+            "baslangic": float(ba.get("baslangic_bakiye") or 0), "buyukluk": round(buyukluk, 2),
+            "kaldirac": round(buyukluk / ozv, 2) if ozv > 0 else None,
+            "sonraki_rebalans": (meta or {}).get("sonraki"), "hata": hata, "zaman": time.strftime("%H:%M:%S")}
+
+
 def calistirma_durdur(cid, pozisyonlar):
     with db.islem() as c:
         r = c.execute("SELECT durum FROM calistirmalar WHERE id=?", (cid,)).fetchone()
@@ -484,6 +560,8 @@ class Istek(BaseHTTPRequestHandler):
                 r = db.satir("SELECT durum FROM calistirmalar WHERE id=?", cid) if cid else None
                 return self._json({"loglar": db.loglar(cid, int(q("son", 0) or 0)),
                                    "durum": r["durum"] if r else None})
+            if len(p) == 3 and p[0] == "calistirma" and p[2] == "pozisyonlar":
+                return self._json(acik_pozisyonlar(p[1]))
             if p == ["hesap"]:
                 return self._json(hesap_durumu())
             if p == ["coinler"]:

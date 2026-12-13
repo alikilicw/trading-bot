@@ -35,7 +35,7 @@ main{max-width:1360px;margin:0 auto;padding:24px}
 /* kartlar ve liste */
 .kart{background:linear-gradient(180deg,var(--kart2),var(--kart));border:1px solid var(--cizgi);border-radius:var(--r);padding:18px;box-shadow:var(--golge)}
 .kart .kart{box-shadow:none}
-.izgara{display:grid;grid-template-columns:290px 1fr;gap:18px;align-items:start}
+.izgara{display:grid;grid-template-columns:290px minmax(0,1fr);gap:18px;align-items:start}
 .izgara.genis{grid-template-columns:minmax(440px,620px) 1fr}
 @media(max-width:900px){.izgara,.izgara.genis{grid-template-columns:1fr}}
 .liste{display:flex;flex-direction:column;gap:8px}
@@ -100,8 +100,10 @@ input[type=checkbox]{accent-color:var(--ana);width:16px;height:16px}
 .anahtar{display:inline-flex;align-items:center;gap:8px;cursor:pointer;padding:7px 0}
 .kaydirici{display:flex;align-items:center;gap:10px}
 .kaydirici input[type=range]{flex:1;min-width:0;accent-color:var(--ana);height:30px;cursor:pointer}
-.kaydirici output{min-width:48px;text-align:center;padding:5px 8px;border:1px solid var(--cizgi2);border-radius:8px;background:var(--kod);font-weight:650;font-variant-numeric:tabular-nums}
-.kd-sinir{display:flex;justify-content:space-between;font-size:11px;color:var(--mut);margin:-2px 60px 0 0}
+.kaydirici input.kd-deger{width:76px;flex:none;text-align:center;padding:5px 6px;border:1px solid var(--cizgi2);border-radius:8px;background:var(--kod);font-weight:650;font-variant-numeric:tabular-nums;cursor:text;-moz-appearance:textfield}
+.kaydirici input.kd-deger::-webkit-outer-spin-button,.kaydirici input.kd-deger::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+.kaydirici input.kd-deger:hover{border-color:var(--ana)}
+.kd-sinir{display:flex;justify-content:space-between;font-size:11px;color:var(--mut);margin:-2px 86px 0 0}
 
 /* log, tablo */
 pre.log{background:var(--kod);color:var(--kodfg);padding:14px;border-radius:10px;border:1px solid var(--cizgi);height:44vh;overflow:auto;font:12px/1.6 ui-monospace,"Cascadia Code",Consolas,monospace;white-space:pre-wrap;word-break:break-word;margin:0}
@@ -283,7 +285,7 @@ function alanHtml(f, on, opt = {}) {
   else if (f.secenekler) inp = `<select id="${id}">${f.secenekler.map(s => `<option ${String(s) === String(f.deger) ? "selected" : ""}>${esc(s)}</option>`).join("")}</select>`;
   else if (f.tip === "kademe") inp = `<input type="text" id="${id}" value="${esc(kademeYaz(f.deger))}" placeholder="ör. 1:0, 2:1 (boş = kapalı)">`;
   else if (f.tip === "liste") inp = `<div class="cs" data-cs="${id}"></div><input type="hidden" id="${id}" value="${esc((f.deger || []).join(","))}">`;
-  else if (kaydiriciMi(f)) inp = `<div class="kaydirici"><input type="range" id="${id}" min="${f.min}" max="${f.max}" step="${f.adim}" value="${f.deger ?? f.varsayilan}"><output>${esc(fmt(f.deger ?? f.varsayilan))}</output></div>
+  else if (kaydiriciMi(f)) inp = `<div class="kaydirici"><input type="range" id="${id}" min="${f.min}" max="${f.max}" step="${f.adim}" value="${f.deger ?? f.varsayilan}"><input type="number" class="kd-deger" min="${f.min}" max="${f.max}" step="${f.adim}" value="${f.deger ?? f.varsayilan}" title="Tıkla ve yaz (${esc(fmt(f.min))} – ${esc(fmt(f.max))})"></div>
     <div class="kd-sinir"><span>${esc(fmt(f.min))}</span><span>${esc(fmt(f.max))}</span></div>`;
   else if (f.tip === "int" || f.tip === "float") inp = `<input type="number" id="${id}" value="${f.deger ?? ""}" step="${f.adim ?? "any"}" ${f.min != null ? `min="${f.min}"` : ""} ${f.max != null ? `max="${f.max}"` : ""} ${f.bos_olabilir ? 'placeholder="boş = kapalı"' : ""}>`;
   else inp = `<input type="text" id="${id}" value="${esc(f.deger ?? "")}">`;
@@ -295,7 +297,22 @@ function alanHtml(f, on, opt = {}) {
 /* Sinirli ve az adimli sayilar (ör. 1-7 gün, 1-20x) kaydirici: adim sayisi <= 200, bos birakilamaz. */
 const kaydiriciMi = f => (f.tip === "int" || f.tip === "float") && f.min != null && f.max != null && f.adim > 0 &&
   !f.bos_olabilir && (f.max - f.min) / f.adim <= 200;
-document.addEventListener("input", e => { if (e.target.matches?.(".kaydirici input[type=range]")) e.target.nextElementSibling.value = e.target.value; });
+/* kaydirici <-> yanindaki deger kutusu: kaydirinca kutu, yazinca kaydirici guncellenir. Kutudan cikinca (ya da Enter)
+   deger sinira ve adima oturtulur (range input bunu kendisi yapar). Forma kaydirici okunur (id onda). */
+document.addEventListener("input", e => {
+  const t = e.target;
+  if (t.matches?.(".kaydirici input[type=range]")) t.nextElementSibling.value = t.value;
+  else if (t.matches?.(".kaydirici input.kd-deger") && t.value !== "" && !isNaN(+t.value)) t.previousElementSibling.value = t.value;
+});
+document.addEventListener("change", e => {
+  const t = e.target;
+  if (!t.matches?.(".kaydirici input.kd-deger")) return;
+  const r = t.previousElementSibling;
+  if (t.value !== "" && !isNaN(+t.value)) r.value = t.value;
+  t.value = r.value;
+});
+document.addEventListener("keydown", e => { if (e.key === "Enter" && e.target.matches?.(".kaydirici input.kd-deger")) { e.preventDefault(); e.target.blur(); } });
+document.addEventListener("focusin", e => { if (e.target.matches?.(".kaydirici input.kd-deger")) e.target.select(); });
 const farkliMi = (f, opt) => opt.isaretsiz ? false : opt.referans ? !!f.farkli : fmt(f.deger) !== fmt(f.varsayilan);
 const katAd = k => S.kat[k] ? S.kat[k].filter(Boolean).join(" · ") : k;
 /* Alanlar KATEGORILER'deki gruba gore katlanir kutulara, her kutunun icinde alt basliklara ayrilir.
@@ -420,6 +437,36 @@ async function logGetir(el, kimlik) {
   logZaman = setTimeout(() => logGetir(el, kimlik), 2000);
 }
 
+/* ---------------- acik pozisyonlar (bot detayi, 5 sn'de bir) ---------------- */
+let pozZaman = null;
+function pozBaslat(cid) { clearTimeout(pozZaman); S.pozId = cid; pozGetir(cid); }
+const isaretli = (v, d = 2) => v == null ? "-" : `<span class="${v >= 0 ? "poz" : "neg"}">${v > 0 ? "+" : ""}${para(v, d)}</span>`;
+const fiyatYaz = v => v == null ? "-" : Number(v).toLocaleString("tr-TR", {maximumSignificantDigits: 6});
+async function pozGetir(cid) {
+  const el = $("#pozIcerik");
+  if (S.pozId !== cid || !el || !document.body.contains(el)) return;
+  try {
+    const j = await api(`/api/calistirma/${cid}/pozisyonlar`);
+    if (!$("#pozIcerik")) return;
+    $("#pozZaman").textContent = `${j.kaynak} fiyat · ${j.zaman}`;
+    const slVar = j.pozisyonlar.some(p => p.sl != null);
+    $("#pozIcerik").innerHTML = `${j.hata ? `<div class="uyari">${esc(j.hata)}</div>` : ""}
+      <div class="istat"><div class="kart"><span class="mut">Özvarlık</span><b>${para(j.ozvarlik)} $</b><span class="kucuk">${isaretli(j.baslangic ? (j.ozvarlik / j.baslangic - 1) * 100 : null)} %</span></div>
+        <div class="kart"><span class="mut">Açık K/Z (net)</span><b>${isaretli(j.acik_kz)} $</b></div>
+        <div class="kart"><span class="mut">Kapanan işlemler</span><b>${isaretli(j.gerceklesen)} $</b></div>
+        <div class="kart"><span class="mut">Açık büyüklük</span><b>${para(j.buyukluk, 0)} $</b><span class="kucuk mut">${j.kaldirac != null ? j.kaldirac + "x" : ""}</span></div>
+        ${j.sonraki_rebalans ? `<div class="kart"><span class="mut">Sonraki rebalans</span><b>${new Date(j.sonraki_rebalans).toLocaleString("tr-TR", {weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"})}</b></div>` : ""}</div>
+      ${j.pozisyonlar.length ? `<div class="kart" style="overflow-x:auto"><table><thead><tr><th>Coin</th><th>Yön</th><th>Büyüklük $</th><th>Giriş</th><th>Anlık</th>${slVar ? "<th>SL</th><th>TP</th>" : ""}<th>K/Z %</th><th>K/Z $</th><th title="Giriş komisyonu + ödenen funding">Maliyet $</th><th>Net $</th><th>Süre</th></tr></thead><tbody>
+        ${j.pozisyonlar.map(p => `<tr><td><b>${esc(p.coin)}</b></td><td><span class="${p.yon === "LONG" ? "poz" : "neg"}">${p.yon}</span></td><td>${para(p.buyukluk, 0)}</td>
+          <td>${fiyatYaz(p.giris)}</td><td>${fiyatYaz(p.fiyat)}</td>${slVar ? `<td>${fiyatYaz(p.sl)}</td><td>${fiyatYaz(p.tp)}</td>` : ""}
+          <td>${isaretli(p.kz_yuzde)}</td><td>${isaretli(p.kz)}</td><td>${para(p.maliyet)}</td><td><b>${isaretli(p.net)}</b></td>
+          <td>${p.sure_saat < 48 ? p.sure_saat + " sa" : (p.sure_saat / 24).toFixed(1) + " g"}</td></tr>`).join("")}</tbody></table></div>`
+        : '<div class="bos">Açık pozisyon yok</div>'}`;
+    if (!AKTIF.includes(j.durum)) return;
+  } catch (e) { }
+  pozZaman = setTimeout(() => pozGetir(cid), 5000);
+}
+
 /* ---------------- botlar ---------------- */
 async function botlarYukle() { S.coinVeri = {}; const j = await api("/api/botlar"); S.botlar = j.botlar; motorGoster(j.motor);
   if (!S.botlar.find(b => b.id === S.secBot)) S.secBot = S.botlar[0]?.id ?? null; botListeCiz(); if (S.secBot) await botDetayCiz(); else $("#botDetay").innerHTML = '<div class="bos">Henüz bot yok. Stratejiler sekmesinden bir stratejiden bot üret.</div>'; }
@@ -440,6 +487,7 @@ async function botDetayCiz() {
     ${c && c.bekleyen.length ? `<div class="uyari">Bot çalışırken kaydedilen <b>${c.bekleyen.length}</b> değişiklik, bot yeniden başlatılınca geçerli olur:
       ${c.bekleyen.map(d => `${esc(d.etiket)} ${esc(fmt(d.eski))} → <b>${esc(fmt(d.yeni))}</b>`).join(" &middot; ")}</div>` : ""}
     ${b.uyarilar.map(u => `<div class="uyari">${esc(u)}</div>`).join("")}
+    ${calisiyor ? `<div id="pozKutu" style="margin:16px 0 18px"><div class="satirlar ara"><h3 style="margin:0">Açık pozisyonlar</h3><span class="kucuk mut" id="pozZaman"></span></div><div id="pozIcerik"><div class="bos">Yükleniyor...</div></div></div>` : ""}
     <p class="kucuk mut">Bot ayarları onaysız kaydedilir. Sarı nokta: stratejideki değerden farklı (${b.strateji_farki.length} alan).</p>
     ${kategoriHtml(b.bot_alanlar, "ba", {isaretsiz: true})}
     ${kategoriHtml(b.alanlar, "bd", {referans: true})}
@@ -458,6 +506,7 @@ async function botDetayCiz() {
   $("#jsonCikis").value = JSON.stringify(b.json, null, 1); jsonKopyalaBtn($("#jsonKopyala"), $("#jsonCikis"));
   $("#jsonBolum").ontoggle = e => S.jsonAcik = e.target.open;
   coinSecici("ba_coinler", b.id, null, b.kaynak, b.mod !== "paper");
+  if (calisiyor) pozBaslat(c.id);
   $("#botKaydet").onclick = dene(async () => { const r = await api(`/api/bot/${b.id}/kaydet`, {degerler: formOku(b.alanlar, "bd"), bot_ayar: formOku(b.bot_alanlar, "ba")});
     bildir(r.degisiklikler.length ? `${r.degisiklikler.length} değişiklik kaydedildi${calisiyor ? " (yeniden başlatınca geçerli)" : ""}` : "Değişiklik yok"); await botlarYukle(); });
   $("#botGuncelle").onclick = dene(async () => { if (!confirm(`${b.ad}: stratejiye ait tüm parametreler stratejinin güncel değerleriyle (v${b.strateji_guncel_surum}) değiştirilsin mi? Bot ayarları (coin, bütçe, kaldıraç) değişmez.`)) return;
