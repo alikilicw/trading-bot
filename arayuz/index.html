@@ -103,6 +103,12 @@ input[type=checkbox]{accent-color:var(--ana);width:16px;height:16px}
 .kaydirici input.kd-deger{width:76px;flex:none;text-align:center;padding:5px 6px;border:1px solid var(--cizgi2);border-radius:8px;background:var(--kod);font-weight:650;font-variant-numeric:tabular-nums;cursor:text;-moz-appearance:textfield}
 .kaydirici input.kd-deger::-webkit-outer-spin-button,.kaydirici input.kd-deger::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 .kaydirici input.kd-deger:hover{border-color:var(--ana)}
+@keyframes yanip{from{background:color-mix(in srgb,var(--ana) 35%,transparent)}to{background:transparent}}
+.yanip{animation:yanip 1.6s ease-out}
+#pozIcerik td{white-space:nowrap}
+.canli-nokta{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--yesil);margin-right:6px;vertical-align:middle}
+.canli-nokta.atis{animation:nabiz 1s ease-out}
+@keyframes nabiz{from{box-shadow:0 0 0 0 color-mix(in srgb,var(--yesil) 70%,transparent)}to{box-shadow:0 0 0 7px transparent}}
 .kd-sinir{display:flex;justify-content:space-between;font-size:11px;color:var(--mut);margin:-2px 86px 0 0}
 
 /* log, tablo */
@@ -442,29 +448,37 @@ let pozZaman = null;
 function pozBaslat(cid) { clearTimeout(pozZaman); S.pozId = cid; pozGetir(cid); }
 const isaretli = (v, d = 2) => v == null ? "-" : `<span class="${v >= 0 ? "poz" : "neg"}">${v > 0 ? "+" : ""}${para(v, d)}</span>`;
 const fiyatYaz = v => v == null ? "-" : Number(v).toLocaleString("tr-TR", {maximumSignificantDigits: 6});
+/* Degisen hucreler (data-k) kisa sure yanar; istek takilirsa 15 sn'de vazgecilir, hata sag ustte gorunur ve
+   dongu devam eder (sayfayi yenilemeye gerek kalmaz). */
 async function pozGetir(cid) {
   const el = $("#pozIcerik");
   if (S.pozId !== cid || !el || !document.body.contains(el)) return;
   try {
-    const j = await api(`/api/calistirma/${cid}/pozisyonlar`);
-    if (!$("#pozIcerik")) return;
-    $("#pozZaman").textContent = `${j.kaynak} fiyat · ${j.zaman}`;
+    const j = await Promise.race([api(`/api/calistirma/${cid}/pozisyonlar`),
+      new Promise((_, iptal) => setTimeout(() => iptal(new Error("sunucu yanıt vermedi")), 15000))]);
+    if (S.pozId !== cid || !$("#pozIcerik")) return;
+    const once = {}; $$("#pozIcerik [data-k]").forEach(e => once[e.dataset.k] = e.textContent);
+    $("#pozZaman").innerHTML = `<span class="canli-nokta atis"></span>canlı · ${esc(j.kaynak)} fiyat · ${esc(j.zaman)}`;
     const slVar = j.pozisyonlar.some(p => p.sl != null);
     $("#pozIcerik").innerHTML = `${j.hata ? `<div class="uyari">${esc(j.hata)}</div>` : ""}
-      <div class="istat"><div class="kart"><span class="mut">Özvarlık</span><b>${para(j.ozvarlik)} $</b><span class="kucuk">${isaretli(j.baslangic ? (j.ozvarlik / j.baslangic - 1) * 100 : null)} %</span></div>
-        <div class="kart"><span class="mut">Açık K/Z (net)</span><b>${isaretli(j.acik_kz)} $</b></div>
+      <div class="istat"><div class="kart"><span class="mut">Özvarlık</span><b data-k="ozv">${para(j.ozvarlik)} $</b><span class="kucuk">${isaretli(j.baslangic ? (j.ozvarlik / j.baslangic - 1) * 100 : null)} %</span></div>
+        <div class="kart"><span class="mut">Açık K/Z (net)</span><b data-k="akz">${isaretli(j.acik_kz)} $</b></div>
         <div class="kart"><span class="mut">Kapanan işlemler</span><b>${isaretli(j.gerceklesen)} $</b></div>
         <div class="kart"><span class="mut">Açık büyüklük</span><b>${para(j.buyukluk, 0)} $</b><span class="kucuk mut">${j.kaldirac != null ? j.kaldirac + "x" : ""}</span></div>
         ${j.sonraki_rebalans ? `<div class="kart"><span class="mut">Sonraki rebalans</span><b>${new Date(j.sonraki_rebalans).toLocaleString("tr-TR", {weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"})}</b></div>` : ""}</div>
       ${j.pozisyonlar.length ? `<div class="kart" style="overflow-x:auto"><table><thead><tr><th>Coin</th><th>Yön</th><th>Büyüklük $</th><th>Giriş</th><th>Anlık</th>${slVar ? "<th>SL</th><th>TP</th>" : ""}<th>K/Z %</th><th>K/Z $</th><th title="Giriş komisyonu + ödenen funding">Maliyet $</th><th>Net $</th><th>Süre</th></tr></thead><tbody>
         ${j.pozisyonlar.map(p => `<tr><td><b>${esc(p.coin)}</b></td><td><span class="${p.yon === "LONG" ? "poz" : "neg"}">${p.yon}</span></td><td>${para(p.buyukluk, 0)}</td>
-          <td>${fiyatYaz(p.giris)}</td><td>${fiyatYaz(p.fiyat)}</td>${slVar ? `<td>${fiyatYaz(p.sl)}</td><td>${fiyatYaz(p.tp)}</td>` : ""}
-          <td>${isaretli(p.kz_yuzde)}</td><td>${isaretli(p.kz)}</td><td>${para(p.maliyet)}</td><td><b>${isaretli(p.net)}</b></td>
+          <td>${fiyatYaz(p.giris)}</td><td data-k="f-${esc(p.coin)}">${fiyatYaz(p.fiyat)}</td>${slVar ? `<td>${fiyatYaz(p.sl)}</td><td>${fiyatYaz(p.tp)}</td>` : ""}
+          <td data-k="y-${esc(p.coin)}">${isaretli(p.kz_yuzde)}</td><td data-k="k-${esc(p.coin)}">${isaretli(p.kz)}</td><td data-k="m-${esc(p.coin)}">${para(p.maliyet)}</td><td data-k="n-${esc(p.coin)}"><b>${isaretli(p.net)}</b></td>
           <td>${p.sure_saat < 48 ? p.sure_saat + " sa" : (p.sure_saat / 24).toFixed(1) + " g"}</td></tr>`).join("")}</tbody></table></div>`
         : '<div class="bos">Açık pozisyon yok</div>'}`;
-    if (!AKTIF.includes(j.durum)) return;
-  } catch (e) { }
-  pozZaman = setTimeout(() => pozGetir(cid), 5000);
+    $$("#pozIcerik [data-k]").forEach(e => { if (e.dataset.k in once && once[e.dataset.k] !== e.textContent) e.classList.add("yanip"); });
+    if (!AKTIF.includes(j.durum)) { $("#pozZaman").textContent = `bot durdu · ${j.zaman}`; return; }
+  } catch (e) {
+    if (S.pozId !== cid) return;
+    const z = $("#pozZaman"); if (z) z.innerHTML = `<span class="neg">güncellenemedi: ${esc(e.message)} · tekrar deneniyor</span>`;
+  }
+  clearTimeout(pozZaman); pozZaman = setTimeout(() => pozGetir(cid), 5000);
 }
 
 /* ---------------- botlar ---------------- */
