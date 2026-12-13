@@ -47,6 +47,9 @@ class BotAyarlari:
     mod: str = "demo"                  # demo: demo hesapta gercek emir | paper: sanal islem, emir yok
     fiyat_kaynagi: str = "gercek"      # paper botun fiyatlari: gercek (Binance) | demo
     coin_tanimi: str = ""              # "top20" gibi: coin listesi baslatinca ve her gun hacme gore. "" = sabit liste
+    # --- sadece portfoy stratejileri (core/portfoy.py) ---
+    rebalans_gun: int = 3              # kac gunde bir (00:00 UTC) yeniden siralama / esitleme
+    kaldirac: float = 1.0              # portfoy kaldiraci: toplam pozisyon buyuklugu / ozvarlik
     ad: str = ""                       # botun adi
     p: dict = field(default_factory=dict)  # stratejiye ozel parametreler (PARAMETRELER), sinyaller() icinde ayar.p["..."]
 

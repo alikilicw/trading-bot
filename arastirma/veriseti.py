@@ -7,11 +7,13 @@ Kullanim:
     python arastirma/veriseti.py olustur     # eksik coinleri indirir/tamamlar, keser, dogrular, bilgi.json yazar (tek indiren yer)
     python arastirma/veriseti.py dogrula     # dosyalari kontrol eder
     python arastirma/veriseti.py bilgi       # ozet
+    python arastirma/veriseti.py fonlama     # funding orani gecmisini indirir (<COIN>_funding.csv.gz)
 
 Kodda:
     from arastirma.veriseti import yukle, COINLER
     df = yukle("BTC", "15m")                       # tum aralik
     df = yukle("ETH", "1h", bas="2025-12-01")      # bir tarihten sonrasi
+    f = fonlama("BTC")                             # funding: t (ms), oran (long oder, short alir)
 """
 import json
 import os
@@ -81,6 +83,18 @@ def yukle(coin: str, tf: str = "1m", bas: str = None, bit: str = None) -> pd.Dat
         s = tarih_ms(bit) if bit else BIT_MS
         m1 = m1[(m1["t"] >= b) & (m1["t"] < s)]
     return yeniden_ornekle(m1, tf).copy()
+
+
+def fonlama(coin: str) -> pd.DataFrame:
+    """Funding gecmisi (t ms, oran). Pozitif oran: long pozisyon oder, short alir. Hicbir zaman indirmez."""
+    yol = _fyol(coin)
+    if not os.path.exists(yol):
+        raise FileNotFoundError(f"{coin} funding verisi yok ({yol}). Olusturmak icin: python arastirma/veriseti.py fonlama")
+    return pd.read_csv(yol, dtype={"t": "int64", "oran": float})
+
+
+def _fyol(coin: str) -> str:
+    return os.path.join(DIZIN, f"{coin}_funding.csv.gz")
 
 
 # ---------------- olusturma ve dogrulama (tek indiren yer) ----------------
@@ -157,11 +171,41 @@ def olustur(coinler=COINLER, kaynak_dizinler=()):
     bilgi_yaz()
 
 
+def fonlama_olustur(coinler=COINLER):
+    """Funding gecmisi, veri seti araligi icinde. Aralik sabit oldugu icin var olan dosya yeniden indirilmez."""
+    os.makedirs(DIZIN, exist_ok=True)
+    ex = acik_borsa()
+    for coin in coinler:
+        if os.path.exists(_fyol(coin)):
+            print(f"  {coin}: funding hazir")
+            continue
+        satir, t = [], BAS_MS
+        while t < BIT_MS:
+            parca = tekrar(ex.fetch_funding_rate_history, sembol(coin), since=t, limit=1000)
+            if not parca:
+                break
+            satir += [(int(x["timestamp"]), float(x["fundingRate"])) for x in parca]
+            t = int(parca[-1]["timestamp"]) + 1
+            if len(parca) < 2:
+                break
+        df = (pd.DataFrame(satir, columns=["t", "oran"]).drop_duplicates("t").sort_values("t"))
+        df = df[(df["t"] >= BAS_MS) & (df["t"] < BIT_MS)].reset_index(drop=True)
+        aralik = df["t"].diff().dropna() / 3_600_000
+        print(f"  {coin}: {len(df)} funding, {ms_tarih(df['t'].iloc[0])} -> {ms_tarih(df['t'].iloc[-1])}, "
+              f"aralik (saat) {sorted(aralik.round(1).unique().tolist())[:6]}, en uzun {aralik.max():.1f}")
+        gecici = _fyol(coin) + ".tmp"
+        df.to_csv(gecici, index=False, compression="gzip")
+        os.replace(gecici, _fyol(coin))
+    bilgi_yaz()
+
+
 def bilgi_yaz():
     dosyalar = {}
     for coin in COINLER:
         if os.path.exists(_yol(coin)):
             dosyalar[coin] = {"dosya": os.path.basename(_yol(coin)), "boyut": os.path.getsize(_yol(coin))}
+            if os.path.exists(_fyol(coin)):
+                dosyalar[coin]["funding"] = os.path.basename(_fyol(coin))
     bilgi = {"kaynak": "Binance USDT-M perpetual (gercek, fapi), 1m kline", "baslangic": BASLANGIC + " 00:00 UTC (dahil)",
              "bitis": BITIS + " 00:00 UTC (haric)", "mum_sayisi": BEKLENEN, "sutunlar": SUTUNLAR,
              "hacim": "coin cinsinden (base asset)", "coinler": dosyalar,
@@ -188,6 +232,8 @@ if __name__ == "__main__":
     if komut == "olustur":
         olustur()
         sys.exit(0 if dogrula() else 1)
+    elif komut == "fonlama":
+        fonlama_olustur()
     elif komut == "dogrula":
         sys.exit(0 if dogrula() else 1)
     else:

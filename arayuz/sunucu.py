@@ -118,8 +118,15 @@ def strateji_listesi():
     for ad, pk in paketler.items():
         k = P.strateji_kaydi(pk)
         out.append({"ad": ad, "ozet": pk.aciklama.split("\n")[0], "surum": k["surum"], "guncelleme": k["guncelleme"],
-                    "zaman_dilimi": k["degerler"].get("zaman_dilimi"), "bot_sayisi": sayilar.get(ad, 0)})
+                    "zaman_dilimi": _zaman_ozeti(k["degerler"]), "bot_sayisi": sayilar.get(ad, 0), "tur": pk.tur})
     return out
+
+
+def _zaman_ozeti(degerler) -> str:
+    """Listelerde gosterilen zaman: sinyal stratejisinde ana mum, portfoyde rebalans araligi."""
+    if degerler.get("zaman_dilimi"):
+        return degerler["zaman_dilimi"]
+    return f"{degerler['rebalans_gun']}g rebalans" if degerler.get("rebalans_gun") else ""
 
 
 def strateji_detay(ad):
@@ -130,7 +137,7 @@ def strateji_detay(ad):
             "uyarilar": P.uyarilar(k["degerler"]),
             "botlar": [{"id": b["id"], "ad": b["ad"], "strateji_surum": b["strateji_surum"]}
                        for b in P.botlar() if b["strateji"] == ad],
-            "bot_coin_onerisi": pk.bot_varsayilan_coinler}
+            "bot_coin_onerisi": pk.bot_varsayilan_coinler, "tur": pk.tur}
 
 
 def _coin_tanimi_coz(tanim, kaynak="demo"):
@@ -185,7 +192,7 @@ def bot_listesi():
         a = aktif.get(b["id"])
         out.append({"id": b["id"], "ad": b["ad"], "strateji": b["strateji"], "strateji_surum": b["strateji_surum"],
                     "strateji_guncel_surum": surumler.get(b["strateji"]), "mod": b["bot_ayar"].get("mod", "demo"),
-                    "zaman_dilimi": b["degerler"].get("zaman_dilimi"),
+                    "zaman_dilimi": _zaman_ozeti(b["degerler"]),
                     "coin_sayisi": len(b["bot_ayar"].get("coinler") or []),
                     "coin_tanimi": b["bot_ayar"].get("coin_tanimi") or "",
                     "durum": a["durum"] if a else None, "calistirma_id": a["id"] if a else None})
@@ -210,22 +217,22 @@ def bot_detay(bot_id):
     if a:
         snap = db.oku_json(db.satir("SELECT ayarlar FROM calistirmalar WHERE id=?", a["id"])["ayarlar"], {})
         bekleyen = P.farklar(snap.get("strateji_degerleri") or {}, deg, pk.tanimlar) + \
-            P.farklar(snap.get("bot_ayar") or {}, ba, P.BOT_PARAMETRELERI)
+            P.farklar(snap.get("bot_ayar") or {}, ba, pk.bot_tanimlar)
         calisma = {"id": a["id"], "durum": a["durum"], "baslangic": a["baslangic"], "bekleyen": bekleyen}
     return {"id": b["id"], "ad": b["ad"], "strateji": b["strateji"], "strateji_surum": b["strateji_surum"],
             "strateji_guncel_surum": sk["surum"], "strateji_aciklama": pk.aciklama,
             "mod": ba["mod"], "kaynak": _kaynak(ba), "uyarilar": P.uyarilar(deg),
             "olusturma": b["olusturma"], "guncelleme": b["guncelleme"],
             "alanlar": P.alan_listesi(pk.tanimlar, deg, sk["degerler"]),
-            "bot_alanlar": P.alan_listesi(P.BOT_PARAMETRELERI, ba),
+            "bot_alanlar": P.alan_listesi(pk.bot_tanimlar, ba), "tur": pk.tur,
             "strateji_farki": P.farklar(sk["degerler"], deg, pk.tanimlar),
             "calisma": calisma, "calistirmalar": calistirma_listesi(b["id"], 50),
             "json": {"bot": b["ad"], "strateji": b["strateji"], "strateji_degerleri": deg, "bot_ayar": ba}}
 
 
 def _kaynak(ba) -> str:
-    """Botun fiyat kaynagi: demo bot her zaman demo borsada."""
-    return ba["fiyat_kaynagi"] if ba["mod"] == "paper" else "demo"
+    """Botun fiyat kaynagi: demo bot her zaman demo borsada (portfoy: demo_fon_gercek fiyati demodan alir)."""
+    return "gercek" if ba["mod"] == "paper" and ba.get("fiyat_kaynagi") == "gercek" else "demo"
 
 
 def bot_baslat(bot_id, onay: bool):
@@ -233,9 +240,12 @@ def bot_baslat(bot_id, onay: bool):
     pk = _paket(b["strateji"])
     deg, ba = P.bot_tam(b, pk)
     paper = ba["mod"] == "paper"
-    coinler = _coin_tanimi_coz(ba["coin_tanimi"], _kaynak(ba)) if ba["coin_tanimi"] else (ba.get("coinler") or [])
+    coinler = _coin_tanimi_coz(ba["coin_tanimi"], _kaynak(ba)) if ba.get("coin_tanimi") else (ba.get("coinler") or [])
     if not coinler:
         raise Hata("Bota coin atanmamış. Önce coin listesini doldur ve kaydet.")
+    engel = pk.baslatma_kontrol(deg, coinler)
+    if engel:
+        raise Hata("Başlatılamadı: " + "; ".join(engel))
     if not paper and not _anahtarlar_var():
         raise Hata(".env dosyasinda BINANCE_FUTURES_KEY / BINANCE_FUTURES_SECRET yok")
 
@@ -266,6 +276,9 @@ def bot_baslat(bot_id, onay: bool):
         elif not paper and toplam > h["toplam"]:
             uyarilar.append(f"Çalışan botların bütçe toplamı ({toplam:,.0f}$) hesap bakiyesini ({h['toplam']:,.0f}$) "
                             f"aşıyor. Botlar marjin için birbirleriyle yarışabilir.")
+        if pk.portfoy and not paper and aktif:
+            uyarilar.append("Bu portföy botu cross margin kullanır: demo hesaptaki diğer botlarla teminatı paylaşır. "
+                            "Bir botun kaybı diğerinin teminatını azaltır.")
         if not db.motor_durumu()["canli"]:
             uyarilar.append("Motor şu an çalışmıyor; başlatılacak.")
         if uyarilar:
@@ -553,11 +566,11 @@ class Istek(BaseHTTPRequestHandler):
             if not hatalar:
                 mevcut_deg, mevcut_ba = P.bot_tam(b, pk)
                 d1, h1 = P.dogrula(pk.tanimlar, deg, mevcut_deg)
-                d2, h2 = P.dogrula(P.BOT_PARAMETRELERI, ba, mevcut_ba)
+                d2, h2 = P.dogrula(pk.bot_tanimlar, ba, mevcut_ba)
                 hatalar = h1 + h2
             if hatalar or islem == "json_onizle":
                 deg_listesi = [] if hatalar else (P.farklar(mevcut_deg, d1, pk.tanimlar) +
-                                                  P.farklar(mevcut_ba, d2, P.BOT_PARAMETRELERI))
+                                                  P.farklar(mevcut_ba, d2, pk.bot_tanimlar))
                 if hatalar and islem == "json_uygula":
                     raise Hata("; ".join(hatalar))
                 return {"degisiklikler": deg_listesi, "hatalar": hatalar}

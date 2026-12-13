@@ -6,7 +6,8 @@
 - Sinyal mum kapanisinda hesaplanir, giris hemen yapilir. Demo: SL / TP / trailing emirleri borsaya konur.
 - Fiyat ve mumlar kaynak basina tek websocket akisindan (core/kaynak.py) gelir; akis koparsa REST ile tamamlanir.
 - Hesap geneli gunluk zarar limiti (genel ayarlar): dolunca hicbir demo bot yeni pozisyon acmaz.
-- Motor kapanip acilinca calisan botlar ayni calistirma kaydiyla kaldiklari yerden devam eder."""
+- Motor kapanip acilinca calisan botlar ayni calistirma kaydiyla kaldiklari yerden devam eder.
+- Portfoy stratejileri (TUR = "portfoy") core/portfoy.py'deki PortfoyBot ile calisir (ayni arayuz)."""
 import os
 import signal
 import sys
@@ -313,10 +314,12 @@ class CanliBot:
     """Calisan bir bot: calistirma kaydindaki ayar kopyasiyla (snapshot) calisir. Kayitta onceki islemler ve
     acik pozisyonlar varsa (motor yeniden basladi) kaldigi yerden devam eder."""
 
-    def __init__(self, cal: dict, motor):
+    portfoy = False
+
+    def __init__(self, cal: dict, motor, paket=None):
         self.cid, self.motor, self.ad = cal["id"], motor, cal["bot_ad"]
         snap = db.oku_json(cal["ayarlar"], {})
-        self.paket = strateji_yukle(cal["strateji"], kopya=True)
+        self.paket = paket or strateji_yukle(cal["strateji"], kopya=True)
         self.ayar = ayar_olustur(self.paket, snap.get("strateji_degerleri") or {}, snap.get("bot_ayar") or {}, self.ad)
         self.paper = self.ayar.mod == "paper"
         self.kaynak = self.ayar.fiyat_kaynagi if self.paper else "demo"
@@ -342,6 +345,26 @@ class CanliBot:
     def izlenen(self) -> set:
         """Fiyati izlenen semboller: islem yapilan coinler + acik pozisyonlar."""
         return set(self.semboller) | set(self.hesap.pozlar)
+
+    def zaman_dilimleri(self) -> tuple:
+        return self.ayar.zaman_dilimi, self.ayar.ust_zaman_dilimi
+
+    def hazirla(self, devam: bool):
+        self.semboller, dislanan = self.hesap.hazirla(self.semboller, self.kayitli)
+        if dislanan:
+            self.log(f"UYARI: bu coinlerde zaten pozisyon var, bot dokunmayacak: {', '.join(map(coin, dislanan))}")
+        if not self.semboller and not self.hesap.pozlar:
+            raise RuntimeError("islem yapilabilecek coin kalmadi")
+
+    def baslangic_logu(self, devam: bool):
+        a, h = self.ayar, self.hesap
+        mod = f"paper ({self.kaynak} fiyatlari)" if self.paper else "demo"
+        self.log(f"{'DEVAM EDIYOR' if devam else 'BASLADI'} | {mod} | {self.paket.ad} | {a.zaman_dilimi} | "
+                 f"{len(self.semboller)} coin | butce {a.baslangic_bakiye:.0f}$ | risk %{a.risk_yuzde} | "
+                 f"maks {a.maks_pozisyon} pozisyon | maks {a.maks_kaldirac}x {a.margin_modu}")
+        if devam:
+            self.log(f"Bakiye {h.bakiye:.2f}$ ({len(h.islemler)} kapanan islem), acik pozisyon: "
+                     f"{', '.join(map(coin, h.pozlar)) or 'yok'}")
 
     def log(self, msg):
         _log(self.ad, msg, self.cid)
@@ -571,12 +594,13 @@ class Motor:
             return
         devam = cal["durum"] == "calisiyor"
         try:
-            b = CanliBot(cal, self)
-            b.semboller, dislanan = b.hesap.hazirla(b.semboller, b.kayitli)
-            if dislanan:
-                b.log(f"UYARI: bu coinlerde zaten pozisyon var, bot dokunmayacak: {', '.join(map(coin, dislanan))}")
-            if not b.semboller and not b.hesap.pozlar:
-                raise RuntimeError("islem yapilabilecek coin kalmadi")
+            paket = strateji_yukle(cal["strateji"], kopya=True)
+            if paket.portfoy:
+                from .portfoy import PortfoyBot
+                b = PortfoyBot(cal, self, paket)
+            else:
+                b = CanliBot(cal, self, paket)
+            b.hazirla(devam)
         except (Exception, SystemExit) as e:          # demo_borsa() anahtar yoksa SystemExit: motor kapanmasin
             db.calistirma_durum(cid, "hata", str(e)[:300], bitti=True)
             _log(cal["bot_ad"], f"BASLATILAMADI: {str(e)[:300]}", cid)
@@ -587,14 +611,7 @@ class Motor:
             db.bakiye_ekle(cid, simdi_ms(), b.hesap.bakiye)
         b.son_durum = simdi_ms()
         db.calistirma_durum(cid, "calisiyor")
-        a, h = b.ayar, b.hesap
-        mod = f"paper ({b.kaynak} fiyatlari)" if b.paper else "demo"
-        b.log(f"{'DEVAM EDIYOR' if devam else 'BASLADI'} | {mod} | {b.paket.ad} | {a.zaman_dilimi} | "
-              f"{len(b.semboller)} coin | butce {a.baslangic_bakiye:.0f}$ | risk %{a.risk_yuzde} | "
-              f"maks {a.maks_pozisyon} pozisyon | maks {a.maks_kaldirac}x {a.margin_modu}")
-        if devam:
-            b.log(f"Bakiye {h.bakiye:.2f}$ ({len(h.islemler)} kapanan islem), acik pozisyon: "
-                  f"{', '.join(map(coin, h.pozlar)) or 'yok'}")
+        b.baslangic_logu(devam)
 
     def bot_durdur(self, cid, pozisyonlar="birak", neden=None):
         b = self.botlar.get(cid)
@@ -610,7 +627,11 @@ class Motor:
         except Exception:
             pass
         h = b.hesap
-        if h.pozlar:
+        if b.portfoy:
+            if h.pozlar:
+                b.log("Portfoy botu: tum pozisyonlar kapatiliyor (yarim portfoy korumasiz kalmasin)")
+                b.hepsini_kapat(fiyatlar, simdi_ms())
+        elif h.pozlar:
             if pozisyonlar == "kapat" or b.paper:       # sanal pozisyon bot olmadan yasayamaz
                 if b.paper:
                     h.son_fiyat.update(fiyatlar)
@@ -636,7 +657,7 @@ class Motor:
         for ad, k in self.kaynaklar.items():
             botlar = [b for b in self.botlar.values() if b.kaynak == ad]
             k.akis_guncelle({s for b in botlar for s in b.izlenen()},
-                            {tf for b in botlar for tf in (b.ayar.zaman_dilimi, b.ayar.ust_zaman_dilimi)})
+                            {tf for b in botlar for tf in b.zaman_dilimleri()})
 
     def _piyasa(self) -> dict:
         """Kaynak basina (fiyatlar, son turdan beri en dusuk / en yuksek fiyatlar)."""
@@ -652,12 +673,12 @@ class Motor:
         """Paper: cikislari motor uygular (her turda). Demo: cikislari borsadaki emirler yapar; burada kapananlar
         kaydedilir ve zaman stopu uygulanir (tum demo botlar icin tek REST sorgusu, en fazla SENKRON_SN'de bir)."""
         for b in self.botlar.values():
-            if b.paper and b.hesap.pozlar:
+            if b.paper and not b.portfoy and b.hesap.pozlar:
                 try:
                     b.hesap.senkron(*piyasa.get(b.kaynak, ({}, {})), t)
                 except Exception as e:
                     b.log(f"Cikis kontrolu hatasi: {str(e)[:150]}")
-        demo = [b for b in self.botlar.values() if not b.paper and b.hesap.pozlar]
+        demo = [b for b in self.botlar.values() if not b.paper and not b.portfoy and b.hesap.pozlar]
         if not demo or time.time() - self._son_senkron < SENKRON_SN:
             return
         self._son_senkron = time.time()

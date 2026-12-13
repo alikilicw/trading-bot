@@ -98,6 +98,10 @@ input[type=checkbox]{accent-color:var(--ana);width:16px;height:16px}
 .alan .ip{font-size:12px;color:var(--mut);margin-top:4px}
 .alan.farkli label::after{content:" •";color:var(--sari)}
 .anahtar{display:inline-flex;align-items:center;gap:8px;cursor:pointer;padding:7px 0}
+.kaydirici{display:flex;align-items:center;gap:10px}
+.kaydirici input[type=range]{flex:1;min-width:0;accent-color:var(--ana);height:30px;cursor:pointer}
+.kaydirici output{min-width:48px;text-align:center;padding:5px 8px;border:1px solid var(--cizgi2);border-radius:8px;background:var(--kod);font-weight:650;font-variant-numeric:tabular-nums}
+.kd-sinir{display:flex;justify-content:space-between;font-size:11px;color:var(--mut);margin:-2px 60px 0 0}
 
 /* log, tablo */
 pre.log{background:var(--kod);color:var(--kodfg);padding:14px;border-radius:10px;border:1px solid var(--cizgi);height:44vh;overflow:auto;font:12px/1.6 ui-monospace,"Cascadia Code",Consolas,monospace;white-space:pre-wrap;word-break:break-word;margin:0}
@@ -279,6 +283,8 @@ function alanHtml(f, on, opt = {}) {
   else if (f.secenekler) inp = `<select id="${id}">${f.secenekler.map(s => `<option ${String(s) === String(f.deger) ? "selected" : ""}>${esc(s)}</option>`).join("")}</select>`;
   else if (f.tip === "kademe") inp = `<input type="text" id="${id}" value="${esc(kademeYaz(f.deger))}" placeholder="ör. 1:0, 2:1 (boş = kapalı)">`;
   else if (f.tip === "liste") inp = `<div class="cs" data-cs="${id}"></div><input type="hidden" id="${id}" value="${esc((f.deger || []).join(","))}">`;
+  else if (kaydiriciMi(f)) inp = `<div class="kaydirici"><input type="range" id="${id}" min="${f.min}" max="${f.max}" step="${f.adim}" value="${f.deger ?? f.varsayilan}"><output>${esc(fmt(f.deger ?? f.varsayilan))}</output></div>
+    <div class="kd-sinir"><span>${esc(fmt(f.min))}</span><span>${esc(fmt(f.max))}</span></div>`;
   else if (f.tip === "int" || f.tip === "float") inp = `<input type="number" id="${id}" value="${f.deger ?? ""}" step="${f.adim ?? "any"}" ${f.min != null ? `min="${f.min}"` : ""} ${f.max != null ? `max="${f.max}"` : ""} ${f.bos_olabilir ? 'placeholder="boş = kapalı"' : ""}>`;
   else inp = `<input type="text" id="${id}" value="${esc(f.deger ?? "")}">`;
   const farkli = farkliMi(f, opt);
@@ -286,6 +292,10 @@ function alanHtml(f, on, opt = {}) {
   return `<div class="alan ${farkli ? "farkli" : ""} ${f.tip === "liste" ? "tam-satir" : ""}"><label for="${id}" title="${esc(f.ad)}">${esc(f.etiket)}</label>${inp}
     <div class="ip">${esc(f.aciklama || "")}${f.aciklama ? " &middot; " : ""}${ref}${opt.ek?.[f.ad] || ""}</div></div>`;
 }
+/* Sinirli ve az adimli sayilar (ör. 1-7 gün, 1-20x) kaydirici: adim sayisi <= 200, bos birakilamaz. */
+const kaydiriciMi = f => (f.tip === "int" || f.tip === "float") && f.min != null && f.max != null && f.adim > 0 &&
+  !f.bos_olabilir && (f.max - f.min) / f.adim <= 200;
+document.addEventListener("input", e => { if (e.target.matches?.(".kaydirici input[type=range]")) e.target.nextElementSibling.value = e.target.value; });
 const farkliMi = (f, opt) => opt.isaretsiz ? false : opt.referans ? !!f.farkli : fmt(f.deger) !== fmt(f.varsayilan);
 const katAd = k => S.kat[k] ? S.kat[k].filter(Boolean).join(" · ") : k;
 /* Alanlar KATEGORILER'deki gruba gore katlanir kutulara, her kutunun icinde alt basliklara ayrilir.
